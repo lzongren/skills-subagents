@@ -1,0 +1,135 @@
+# Compatibility and evidence boundaries
+
+Research baseline: 2026-11-27; Gemini CLI 0.56.0 and Codex CLI 0.169.0.
+These are inspected versions, not a claim that every later version is compatible.
+
+## Native subagent visibility
+
+A supported integration is a **native Codex wrapper subagent** that invokes
+Gemini CLI and returns its result. The wrapper has a native thread, lifecycle,
+and activity panel. Gemini remains a child process of that wrapper; the native
+thread's model label continues to describe the Codex wrapper. Calling an MCP
+tool or starting a shell process alone does not register a native subagent.
+
+Codex custom agent files inherit their parent's model provider, permissions,
+and MCP servers. A skill cannot turn a native Codex agent into a Gemini model
+by setting `model_provider` in a custom agent file. No documented extension
+interface was found for importing arbitrary external agent execution as a
+native Gemini-powered thread. See the official
+[subagent and custom agent documentation](https://learn.chatgpt.com/docs/agent-configuration/subagents).
+
+| Surface | Available integration | Required verification |
+| --- | --- | --- |
+| Codex desktop on a local or connected host | Skill launches Gemini within a native wrapper subagent | Inspect wrapper activity and successful real Gemini result on that host |
+| Codex CLI | Installed skill plus native wrapper when subagents are available | Verify skill discovery and a real delegated run; inspect `/subagents` |
+| Codex Cloud | Repository skill and runtime installed in its execution environment | Verify executable, network access, credentials, and delegation in an actual cloud task |
+| ChatGPT Work with shell-capable host | Wrapper can invoke a locally available runtime if its tools permit | Verify the actual account, surface, execution host, and result |
+| ChatGPT web without a shell-capable host | Requires an authenticated remote service, such as remote MCP | Local plugin installation alone cannot expose another computer's CLI |
+
+An offline test, package install, or local run does not establish cloud/web
+support. Report unavailable surfaces as unverified or blocked, never passed.
+
+## Gemini invocation and reasoning
+
+Gemini 0.56.0 supports `--model`, headless `--prompt`,
+`--output-format stream-json`, `--approval-mode plan`, and `--extensions none`.
+There is no inspected CLI flag named `--reasoning-level`.
+Reasoning is configured through `modelConfigs.customOverrides`, for example:
+
+```json
+{
+  "modelConfigs": {
+    "customOverrides": [
+      {
+        "match": {"model": "gemini-3.1-pro-preview", "overrideScope": "core"},
+        "modelConfig": {
+          "generateContentConfig": {"thinkingConfig": {"thinkingLevel": "HIGH"}}
+        }
+      }
+    ]
+  }
+}
+```
+
+Gemini 3.1 Pro supports low, medium, and high thinking; Gemini 3 Pro supports
+low and high; Gemini 3 Flash additionally supports minimal. Gemini 2.5's
+GenerateContent configuration uses numeric `thinkingBudget`. Do not silently
+translate an unsupported level or send both budget and level. Supported model
+families and values must be validated explicitly. Consult the provider's
+[thinking documentation](https://aistudio.google.com/docs/thinking) and the
+CLI's [generation settings](https://geminicli.com/docs/cli/generation-settings/).
+The current provider thinking page documents Interactions as well; its request
+schema is not interchangeable with this CLI's GenerateContent settings.
+
+`init.model` reports the configured CLI model. It is insufficient to prove
+which model answered: routing and quota fallback can change the model.
+Gemini 0.56.0 includes per-model usage in `result.stats.models`. Preserve that
+map and distinguish the requested model from models observed in usage.
+Additional helper models can appear there. Thinking configuration is not
+echoed in these events: report it as configured, not provider-attested.
+
+## Isolation and permissions
+
+Use an argument array without a shell and send the task through stdin.
+Headless Gemini still interprets leading slash commands and `@path` references.
+A fixed non-command prefix plus a JSON task envelope with every `@` encoded as
+`\u0040` prevents those parser features from interpreting task text. Plain
+JSON stringification does not escape `@`.
+
+Per-run settings can use `GEMINI_CLI_SYSTEM_SETTINGS_PATH`; preserve existing
+system restrictions and the original system-defaults path. Changing the system
+settings path otherwise also changes where defaults are looked up. Reject
+conflicting restrictions rather than weakening them. Keep credentials out of
+the overlay and out of the repository. Retaining the existing Gemini home
+preserves installed authentication without duplicating credential files.
+
+Disable inherited hooks, MCP servers, extensions, skills, and auxiliary agents
+for bounded jobs. Use a fresh nonexistent context filename to avoid implicit
+memory loading. `advanced.ignoreLocalEnv` does **not** disable trusted
+`.gemini/.env` files or all home environment files in the inspected version;
+fail closed when these would enter an isolated job unless that behavior has
+been explicitly designed and verified. The
+[configuration reference](https://geminicli.com/docs/reference/configuration/)
+describes precedence and environment loading.
+
+`--approval-mode plan` is a tool approval policy, not an operating-system
+sandbox. The parent execution environment remains responsible for filesystem
+and network boundaries. An external MCP server executes under its own host
+permissions, which do not automatically inherit a desktop chat's sandbox.
+
+Use process-group cancellation and bounded output. The CLI launcher may spawn
+another Node process, so terminating only the launcher PID can leave work
+running. Treat all generated text and tool output as untrusted task results.
+
+## Packaging
+
+New portable plugins use root `plugin.json` with the Agent Plugins 1.0 schema,
+`skills/`, and optional `mcp.json`. OpenAI-specific metadata belongs under
+`extensions.com.openai`. A repository marketplace is located at
+`.agents/plugins/marketplace.json`. See the official
+[plugin packaging guide](https://developers.openai.com/plugins/build/plugins).
+
+The inspected Codex CLI exposes:
+
+```sh
+codex plugin marketplace add OWNER/REPOSITORY --ref COMMIT
+codex plugin add PLUGIN@MARKETPLACE
+```
+
+There is no `codex plugin install` command in that version. Installing a plugin
+does not install Gemini, transfer authentication, or deploy execution code to
+ChatGPT web. Public-directory distribution is a separate submission workflow.
+
+## Source locations used to verify CLI behavior
+
+Within the Gemini CLI 0.56.0 npm distribution:
+
+- `bundle/docs/cli/generation-settings.md`: model configuration contract.
+- `bundle/docs/reference/configuration.md`: settings and environment precedence.
+- `bundle/gemini-KK7AERSF.js`: headless slash/at preprocessing and init event.
+- `bundle/chunk-7IXYIWSX.js`: `parseAllAtCommands` and `handleAtCommand`.
+- `bundle/chunk-KUIZDCN6.js`: settings merge and `findEnvFile`.
+- `bundle/chunk-LZUWGCRJ.js`: `ModelConfigService` and `StreamJsonFormatter`.
+
+Bundle chunk names are build-specific. Recheck the installed version before
+relying on these implementation details after an upgrade.
