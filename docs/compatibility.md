@@ -2,6 +2,22 @@
 
 Research baseline: 2026-11-27; Gemini CLI 0.56.0 and Codex CLI 0.169.0.
 These are inspected versions, not a claim that every later version is compatible.
+The initial adapter accepts Gemini CLI 0.56.x and rejects other release lines
+until their configuration and event behavior have been validated.
+
+## Gemini CLI account availability
+
+Google announced that Gemini CLI stopped serving free individual, Google AI
+Pro, and Google AI Ultra accounts on **June 18, 2026**. Enterprise users with
+Gemini Code Assist licenses and API-key authentication were unaffected by that
+change. The announcement directs individual users to Antigravity CLI. See
+Google's [official transition announcement](https://github.com/google-gemini/gemini-cli/discussions/28017).
+
+An installed Gemini executable and a cached login therefore do not establish
+that Gemini CLI can serve requests. This repository's Gemini adapter requires
+an eligible authentication route. Antigravity is a different CLI protocol;
+support requires its own benchmark and adapter, not substituting `agy` into
+the Gemini executable field or bypassing provider restrictions.
 
 ## Native subagent visibility
 
@@ -85,12 +101,23 @@ preserves installed authentication without duplicating credential files.
 
 Disable inherited hooks, MCP servers, extensions, skills, and auxiliary agents
 for bounded jobs. Use a fresh nonexistent context filename to avoid implicit
-memory loading. `advanced.ignoreLocalEnv` does **not** disable trusted
+memory loading, and disable automatic memory extraction. Restrict core tools
+to file reading, directory listing, globbing, and text search, intersecting
+existing tool restrictions. Reject inherited custom discovery/call commands:
+Gemini can execute discovery commands during startup independently of MCP and
+the core-tool allowlist. Also reject custom system-prompt read/write environment
+controls. `advanced.ignoreLocalEnv` does **not** disable trusted
 `.gemini/.env` files or all home environment files in the inspected version;
 fail closed when these would enter an isolated job unless that behavior has
 been explicitly designed and verified. The
 [configuration reference](https://geminicli.com/docs/reference/configuration/)
 describes precedence and environment loading.
+
+Canonicalize the working directory before inspecting its ancestor environment
+files. Existing settings must be bounded, regular, strict-JSON files without
+environment interpolation; the initial adapter rejects ambiguous configuration
+instead of translating it. Authentication and remaining host environment are
+retained, so this is a bounded tool configuration, not a hermetic process.
 
 `--approval-mode plan` is a tool approval policy, not an operating-system
 sandbox. The parent execution environment remains responsible for filesystem

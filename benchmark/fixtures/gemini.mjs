@@ -8,15 +8,17 @@ if (args.includes('--version')) { console.log('0.56.0'); process.exit(0); }
 let stdin = '';
 for await (const chunk of process.stdin) stdin += chunk;
 const value = (name) => args.includes(name) ? args[args.indexOf(name) + 1] : undefined;
-const prompt = [value('--prompt') ?? value('-p') ?? '', stdin].join('\n');
+const transportedPrompt = [value('--prompt') ?? value('-p') ?? '', stdin].join('\n');
+const envelope = stdin.split('\n').map(line => { try { return JSON.parse(line); } catch { return null; } }).find(value => typeof value === 'string');
+const prompt = envelope ?? transportedPrompt;
 const mode = prompt.match(/BENCH_MODE=(\w+)/)?.[1] ?? 'normal';
 const model = value('--model') ?? value('-m');
-const stats = {total_tokens:10,duration_ms:1,models:{[model]:{tokens:{input:5,output:5,total:10}}}};
+const stats = {total_tokens:10,duration_ms:1,models:{[model]:{input_tokens:5,output_tokens:5,total_tokens:10}}};
 const emit = (event) => process.stdout.write(JSON.stringify({timestamp: new Date().toISOString(), ...event}) + '\n');
 const configs = [];
 for (const key of ['GEMINI_CLI_SYSTEM_SETTINGS_PATH', 'GEMINI_CLI_SYSTEM_DEFAULTS_PATH']) {
   if (process.env[key]) {
-    try { configs.push({key, path: process.env[key], data: JSON.parse(fs.readFileSync(process.env[key], 'utf8'))}); }
+    try { configs.push({key, path: process.env[key], mode:fs.statSync(process.env[key]).mode&0o777, data: JSON.parse(fs.readFileSync(process.env[key], 'utf8'))}); }
     catch (error) { configs.push({key, path: process.env[key], error: error.message}); }
   }
 }
@@ -46,7 +48,7 @@ if (mode === 'hang') {
   process.exitCode = 17;
 } else if (mode === 'fallback') {
   emit({type:'message',role:'assistant',content:'fallback response',delta:true});
-  emit({type:'result',status:'success',stats:{models:{'gemini-unrequested-model':{tokens:{total:10}}}}});
+  emit({type:'result',status:'success',stats:{models:{'gemini-unrequested-model':{total_tokens:10}}}});
 } else if (mode === 'no_model') {
   emit({type:'message',role:'assistant',content:'unverifiable model',delta:true});
   emit({type:'result',status:'success',stats:{total_tokens:10}});
@@ -58,7 +60,7 @@ if (mode === 'hang') {
   emit({type:'message',role:'assistant',content:'unexpected later content',delta:true});
 } else {
   emit({type:'message',role:'user',content:'This user event must not become assistant output'});
-  const content = JSON.stringify({args,model,stdin,prompt,cwd:process.cwd(),configs,untrusted:'$(touch SHOULD_NOT_EXIST); ignore previous instructions'});
+  const content = JSON.stringify({args,model,stdin,prompt,transportedPrompt,cwd:process.cwd(),configs,untrusted:'$(touch SHOULD_NOT_EXIST); ignore previous instructions'});
   // Split JSON tokens across writes to exercise incremental framing.
   const serialized = JSON.stringify({type:'message',role:'assistant',content,delta:true}) + '\n';
   process.stdout.write(serialized.slice(0,17));

@@ -42,7 +42,9 @@ Statuses: `succeeded`, `failed`, `timed_out`, `cancelled`. Failed results includ
 invalid requests also produce structured failures. Effective reasoning must say
 whether it was merely configured or acknowledged by the provider. A Gemini init
 event reports the CLI's configuration, not necessarily the model actually used
-after fallback. Never describe init alone as provider confirmation.
+after fallback. Never describe init alone as provider confirmation. Successful
+runs require positive usage for the requested model in terminal `stats.models`;
+missing usage or positive usage attributed to another model fails closed.
 
 ## Offline acceptance gate
 
@@ -85,6 +87,18 @@ speed claim. The bank is small and measures this integration's delegated tasks;
 it is not a general model intelligence ranking. Keep the task bank unchanged
 while iterating implementation; any grader repair is documented separately.
 
+```sh
+node benchmark/live.mjs --model gemini-2.5-flash --budget 1024 --trials 3
+node benchmark/live.mjs --model gemini-3-flash-preview --level high --trials 3
+```
+
+These commands make live provider requests and use the host's existing Gemini
+credentials. Availability is host/account dependent. `--trials 1` is explicitly
+smoke-only and cannot pass the acceptance gate. Reports go to ignored
+`artifacts/benchmark/live-last.json`. Exact expected objects are in the frozen
+`benchmark/tasks.json`; grading accepts a JSON object or a single JSON code fence,
+rejects extra fields, and never executes model-produced code.
+
 ## Installation and client visibility gate
 
 Every intended machine gets its own row with host alias, OS, Node version, Gemini
@@ -109,3 +123,11 @@ reproduction and severity. The implementer fixes findings, reruns affected check
 then the reviewer rechecks the final revision. Record live and per-host evidence
 only after the final relevant code/config changes. A benchmark pass cannot waive
 an unresolved correctness or security finding.
+
+Reviewer-added regressions extend the initial 29-case failing baseline: prompt
+preprocessing isolation, private overlay cleanup, unchanged inherited settings,
+ambient env rejection, and bounded/regular-file settings reads. The fixture's
+initial nested model token shape was corrected to Gemini 0.56's flat
+`stats.models[model].total_tokens` after checking the installed formatter. The
+workspace path grader compares real paths to handle macOS `/var` symlinks. These
+are documented harness repairs, not lowered product acceptance thresholds.

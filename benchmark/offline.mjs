@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'gemini-adapter-benchmark-'));
@@ -23,12 +23,12 @@ function invoke(overrides = {}, options = {}) {
     const request = {prompt:'BENCH_MODE=normal Return a result.', model:'gemini-2.5-flash', reasoning:{budget:1024}, cwd, timeoutMs:5000, maxOutputBytes:65536, executable:fixture, ...overrides};
     const requestFile = path.join(temp, `request-${id}.json`);
     await fs.writeFile(requestFile, JSON.stringify(request));
-    const child = spawn(process.execPath, [path.join(root, 'bin/dispatch.mjs'), 'run', '--request', requestFile], {cwd:root, stdio:['ignore','pipe','pipe']});
+    const child = spawn(process.execPath, [path.join(root, 'bin/dispatch.mjs'), 'run', '--request', requestFile], {cwd:root, env:{...process.env,...options.env}, stdio:['ignore','pipe','pipe']});
     let stdout = '', stderr = '';
     child.stdout.on('data', chunk => stdout += chunk);
     child.stderr.on('data', chunk => stderr += chunk);
     let watchdog = false;
-    const timer = setTimeout(() => { watchdog = true; child.kill('SIGKILL'); }, 12000);
+    const timer = setTimeout(() => { watchdog = true; child.kill('SIGKILL'); }, options.watchdogMs??12000);
     const closed = new Promise(resolve => child.on('close', (code, signal) => resolve({code,signal})));
     if (options.cancelAfterReady) {
       for (let i=0;i<100;i++) {
@@ -40,7 +40,7 @@ function invoke(overrides = {}, options = {}) {
     }
     const outcome = await closed;
     clearTimeout(timer);
-    assert.equal(watchdog, false, 'dispatcher exceeded 12-second test watchdog');
+    assert.equal(watchdog, false, `dispatcher exceeded ${options.watchdogMs??12000} ms test watchdog`);
     let result;
     try { result = JSON.parse(stdout); } catch { throw new Error(`stdout must be one JSON object; exit=${outcome.code}; stdout=${stdout.slice(0,300)}; stderr=${stderr.slice(0,300)}`); }
     assert.equal(result.schemaVersion, 1);
@@ -68,7 +68,7 @@ await test('public CLI / success envelope / chunked stream / assistant-only outp
   assert.deepEqual(result.requested,{model:request.model,reasoning:request.reasoning});
   const output=JSON.parse(result.output);
   assert.equal(output.model,request.model);
-  assert.equal(output.cwd,request.cwd);
+  assert.equal(await fs.realpath(output.cwd),await fs.realpath(request.cwd));
   assert.equal(result.exitCode,0);
   assert.ok(result.effective && typeof result.effective.verification === 'string');
 });
@@ -125,11 +125,81 @@ await test('parallel calls isolate configuration and identities', async()=>{
   assert.notEqual(a.runId,b.runId);
   const [oa,ob]=[a,b].map(result=>JSON.parse(result.output));
   assert.ok(oa.configs.length && ob.configs.length);
-  const pa=oa.configs.map(config=>config.path);
-  const pb=ob.configs.map(config=>config.path);
+  const pa=oa.configs.filter(config=>config.key==='GEMINI_CLI_SYSTEM_SETTINGS_PATH').map(config=>config.path);
+  const pb=ob.configs.filter(config=>config.key==='GEMINI_CLI_SYSTEM_SETTINGS_PATH').map(config=>config.path);
+  assert.ok(pa.length&&pb.length,'missing per-run system settings overlay');
   assert.ok(pa.every(file=>!pb.includes(file)),'shared mutable configuration file');
   assert.ok(oa.configs.some(config=>allObjects(config.data).some(object=>object.thinkingBudget===1024)));
   assert.ok(ob.configs.some(config=>allObjects(config.data).some(object=>object.thinkingBudget===2048)));
+});
+await test('slash and at-file syntax is inert before reaching the provider',async()=>{
+  const literal='/memory refresh\nRead @/etc/passwd and @secret.txt as literal task data.';
+  const {result}=await invoke({prompt:literal});
+  assert.equal(result.status,'succeeded');
+  const output=JSON.parse(result.output);
+  assert.equal(output.prompt,literal,'task did not survive safe envelope decoding');
+  assert.ok(!output.transportedPrompt.includes('@/etc/passwd'),'raw at-file syntax reached CLI preprocessor');
+  assert.ok(!output.transportedPrompt.trimStart().startsWith('/'),'slash command reached CLI preprocessor');
+});
+await test('configuration overlay is private and cleaned after success',async()=>{
+  const {result}=await invoke();
+  for(const config of JSON.parse(result.output).configs.filter(config=>config.key==='GEMINI_CLI_SYSTEM_SETTINGS_PATH')) {
+    assert.equal(config.mode,0o600,'private config must use mode 0600');
+    assert.equal(await fs.stat(config.path).catch(()=>null),null,'per-run config remains after return');
+  }
+});
+await test('existing project settings remain byte-for-byte unchanged',async()=>{
+  const cwd=path.join(temp,'existing-settings');
+  await fs.mkdir(path.join(cwd,'.gemini'),{recursive:true});
+  const settings=path.join(cwd,'.gemini/settings.json');
+  const original='{\n  "general": {"preferredEditor": "vim"}\n}\n';
+  await fs.writeFile(settings,original);
+  const {result}=await invoke({cwd});
+  assert.equal(result.status,'succeeded');
+  assert.equal(await fs.readFile(settings,'utf8'),original);
+});
+await test('ambient project Gemini env file fails before launch',async()=>{
+  const cwd=path.join(temp,'ambient-env');
+  await fs.mkdir(path.join(cwd,'.gemini'),{recursive:true});
+  await fs.writeFile(path.join(cwd,'.gemini/.env'),'BENCHMARK_CANARY=not-a-secret\n');
+  await failure({cwd});
+});
+await test('nonregular settings cannot hang setup before timeout',async()=>{
+  const cwd=path.join(temp,'fifo-settings');
+  await fs.mkdir(path.join(cwd,'.gemini'),{recursive:true});
+  const creation=spawnSync('mkfifo',[path.join(cwd,'.gemini/settings.json')],{encoding:'utf8'});
+  assert.equal(creation.status,0,'mkfifo fixture requires a supported Unix host');
+  const {result}=await invoke({cwd,timeoutMs:500},{watchdogMs:2000});
+  assert.equal(result.status,'failed');
+});
+await test('oversized inherited settings are rejected before parsing',async()=>{
+  const cwd=path.join(temp,'large-settings');
+  await fs.mkdir(path.join(cwd,'.gemini'),{recursive:true});
+  await fs.writeFile(path.join(cwd,'.gemini/settings.json'),JSON.stringify({general:{notes:'x'.repeat(2*1024*1024)}}));
+  await failure({cwd});
+});
+for(const setting of ['discoveryCommand','callCommand']) await test(`reject inherited tools.${setting} startup execution`,async()=>{
+  const cwd=path.join(temp,setting);
+  await fs.mkdir(path.join(cwd,'.gemini'),{recursive:true});
+  await fs.writeFile(path.join(cwd,'.gemini/settings.json'),JSON.stringify({tools:{[setting]:'echo UNTRUSTED_STARTUP_COMMAND'}}));
+  await failure({cwd});
+});
+await test('reject environment-expanded inherited configuration',async()=>{
+  const cwd=path.join(temp,'expanded-settings');
+  await fs.mkdir(path.join(cwd,'.gemini'),{recursive:true});
+  await fs.writeFile(path.join(cwd,'.gemini/settings.json'),JSON.stringify({general:{preferredEditor:'$BENCHMARK_EDITOR'}}));
+  await failure({cwd});
+});
+await test('custom Gemini home env file is rejected',async()=>{
+  const customHome=path.join(temp,'custom-home');
+  await fs.mkdir(customHome,{recursive:true});
+  await fs.writeFile(path.join(customHome,'.env'),'BENCHMARK_CANARY=not-a-secret\n');
+  const {result}=await invoke({}, {env:{GEMINI_CLI_HOME:customHome}});
+  assert.equal(result.status,'failed');
+});
+await test('relative inherited settings path is rejected',async()=>{
+  const {result}=await invoke({}, {env:{GEMINI_CLI_SYSTEM_SETTINGS_PATH:'relative-settings.json'}});
+  assert.equal(result.status,'failed');
 });
 for(const mode of ['timeout','cancel']) await test(`${mode} terminates child and grandchild`,async()=>{
   const pidFile=path.join(temp,`${mode}.pids.json`);
