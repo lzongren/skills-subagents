@@ -61,6 +61,15 @@ for await(const line of readline.createInterface({input:process.stdin})){
     transportedPrompt=request.params.prompt.filter(block=>block.type==='text').map(block=>block.text).join('\n');
     const envelope=transportedPrompt.split('\n').map(value=>{try{return JSON.parse(value);}catch{return null;}}).find(value=>typeof value==='string');
     prompt=envelope??transportedPrompt;
+    // Synthetic bridge instrumentation: no provider, credentials, or inherited env required.
+    const ledger=prompt.match(/BRIDGE_LEDGER=(\S+)/)?.[1];
+    const events=prompt.match(/BRIDGE_EVENTS=(\S+)/)?.[1];
+    const key=prompt.match(/BRIDGE_KEY=(\S+)/)?.[1];
+    if(ledger&&events&&key){
+      let durable=false;
+      try{durable=JSON.parse(fs.readFileSync(ledger,'utf8')).jobs.some(job=>job.idempotencyKey===key&&typeof job.requestHash==='string'&&['queued','running'].includes(job.status));}catch{}
+      fs.appendFileSync(events,JSON.stringify({key,durable,pid:process.pid,secretInherited:Object.hasOwn(process.env,'BRIDGE_SECRET_CANARY')})+'\n',{mode:0o600});
+    }
     const mode=prompt.match(/BENCH_MODE=(\w+)/)?.[1]??'normal';
     if(mode==='crash'){process.stderr.write('Synthetic startup failure\n');process.exit(17);}
     else if(mode==='hang'){
