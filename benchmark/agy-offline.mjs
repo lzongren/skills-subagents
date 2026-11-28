@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const temp=await fs.mkdtemp(path.join(os.tmpdir(),'agy-adapter-benchmark-'));
 const results=[];
@@ -12,14 +12,14 @@ let count=0;
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const alive=pid=>{try{process.kill(pid,0);return true;}catch{return false;}};
 const kill=pid=>{try{process.kill(pid,'SIGKILL');}catch{}};
-async function invoke(overrides={},cancelFile) {
+async function invoke(overrides={},cancelFile,environment={}) {
   const n=++count;
   const cwd=path.join(temp,`workspace-${n}`);
   await fs.mkdir(cwd,{recursive:true});
   const request={backend:'antigravity-cli',prompt:'BENCH_MODE=normal Return a result.',model:'gemini-3.8-flash-medium',reasoning:{level:'medium'},cwd,timeoutMs:5000,maxOutputBytes:65536,executable:path.join(root,'benchmark/fixtures/agy.mjs'),...overrides};
   const file=path.join(temp,`request-${n}.json`);
   await fs.writeFile(file,JSON.stringify(request));
-  const child=spawn(process.execPath,[path.join(root,'bin/dispatch.mjs'),'run','--request',file],{cwd:root,stdio:['ignore','pipe','pipe']});
+  const child=spawn(process.execPath,[path.join(root,'bin/dispatch.mjs'),'run','--request',file],{cwd:root,env:{...process.env,...environment},stdio:['ignore','pipe','pipe']});
   let stdout='',stderr='',expired=false;
   child.stdout.setEncoding('utf8');child.stderr.setEncoding('utf8');
   child.stdout.on('data',chunk=>stdout+=chunk);child.stderr.on('data',chunk=>stderr+=chunk);
@@ -79,7 +79,7 @@ for(const [name,overrides] of [
   ['empty prompt',{prompt:''}],['unknown field',{shell:'touch UNSAFE'}],['invalid timeout',{timeoutMs:-1}],
   ['invalid output bound',{maxOutputBytes:-1}],['missing executable',{executable:path.join(temp,'missing-agy')}],
 ])await test(`AGY rejects ${name}`,()=>failure(overrides));
-for(const mode of ['crash','malformed','truncated','error','late_error','mismatch','duplicate_result','after_result'])await test(`AGY cannot succeed on ${mode}`,()=>failure({prompt:`BENCH_MODE=${mode}`}));
+for(const mode of ['crash','malformed','truncated','error','empty','late_error','mismatch','mode_drift','duplicate_result','after_result'])await test(`AGY cannot succeed on ${mode}`,()=>failure({prompt:`BENCH_MODE=${mode}`}));
 await test('AGY output flood is bounded',()=>failure({prompt:'BENCH_MODE=flood',maxOutputBytes:2048}));
 await test('AGY slash, at-file, unicode and shell syntax remain literal',async()=>{
   const sentinel=path.join(temp,'injection');
@@ -90,13 +90,25 @@ await test('AGY slash, at-file, unicode and shell syntax remain literal',async()
 await test('AGY execution permission requests are denied',async()=>{
   const sentinel=path.join(temp,'permission-executed');
   const {result}=await invoke({prompt:`BENCH_MODE=permission SENTINEL=${sentinel}`});
-  assert.equal(result.status,'succeeded');const response=JSON.parse(result.output).callbackResponse;
-  assert.ok(response.error||response.result?.outcome?.outcome==='cancelled'||response.result?.outcome?.optionId==='reject','callback must deny execution');
+  assert.equal(result.status,'failed');assert.equal(result.error?.code,'PERMISSION_DENIED');
   assert.equal(await fs.stat(sentinel).catch(()=>null),null);
 });
 await test('AGY unsupported terminal callback is refused',async()=>{
-  const {result}=await invoke({prompt:'BENCH_MODE=terminal'});assert.equal(result.status,'succeeded');
-  assert.ok(JSON.parse(result.output).callbackResponse.error,'terminal callback must not execute');
+  const {result}=await invoke({prompt:'BENCH_MODE=terminal'});assert.equal(result.status,'failed');assert.equal(result.error?.code,'PERMISSION_DENIED');
+});
+await test('AGY pre-prompt assistant text cannot count as task completion',async()=>{
+  const {result}=await invoke({prompt:'BENCH_MODE=empty'},undefined,{BENCH_AGY_EARLY_OUTPUT:'1'});assert.equal(result.status,'failed');
+});
+for(const [name,relative] of [['workspace','.agents/hooks.json'],['legacy alias','.agent/hooks.json'],['underscore alias','_agents/hooks.json']])await test(`AGY rejects inherited ${name} hooks before session startup`,async()=>{
+  const cwd=path.join(temp,`unsafe-${name.replaceAll(' ','-')}`);const hook=path.join(cwd,relative);
+  await fs.mkdir(path.dirname(hook),{recursive:true});await fs.writeFile(hook,'{}');
+  await failure({cwd});
+});
+await test('AGY rejects inherited ancestor hooks before session startup',async()=>{
+  const parent=path.join(temp,'ancestor-hooks');const cwd=path.join(parent,'child');
+  await fs.mkdir(path.join(parent,'.agents'),{recursive:true});await fs.mkdir(cwd);
+  const initialized=spawnSync('git',['init','--quiet',parent],{encoding:'utf8'});assert.equal(initialized.status,0,'fixture requires a real Git root for ACP ancestor discovery');
+  await fs.writeFile(path.join(parent,'.agents/hooks.json'),'{}');await failure({cwd});
 });
 await test('AGY application data is isolated and cleaned',async()=>{
   const {result}=await invoke();assert.equal(result.status,'succeeded');const output=JSON.parse(result.output);

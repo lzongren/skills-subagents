@@ -19,6 +19,63 @@ an eligible authentication route. Antigravity is a different CLI protocol;
 support requires its own benchmark and adapter, not substituting `agy` into
 the Gemini executable field or bypassing provider restrictions.
 
+## Antigravity protocol baseline
+
+Antigravity CLI 1.5.18 was inspected separately. Its headless JSON format is
+different from Gemini CLI's. The proposed integration uses **ACP version 1**,
+JSON-RPC over stdin/stdout, rather than translating Gemini arguments. ACP
+reuses the CLI's installed authentication. See Google's
+[ACP integration guide](https://antigravity.google/docs/ide/extensions/acp).
+
+The inspected ACP command accepts `--include-default-customizations=false`,
+`--process-per-session`, and `--sandbox`. The main headless command rejects
+`--include-default-customizations`; a successful `--help` invocation does not
+prove otherwise. `--gemini-dir` accepts an absolute temporary directory,
+whereas `--app-data-dir` requires a relative child name. Initialization and
+session creation with these controls were observed without copying credentials.
+Live synthetic tasks subsequently verified successful provider inference,
+native file reading, and denial of explicit file-write and shell-command
+permission requests. Those checks used disposable workspaces and existing
+authentication; they did not verify other hosts or all possible tools.
+
+**The customization flag does not disable hooks.** A live canary placed
+harmless `PreInvocation` marker hooks in both the temporary global config and
+workspace `.agents/hooks.json`; both ran with the flag set to `false`, as well
+as in a positive control with `true`. An empty temporary global profile and
+preflight rejection of executable workspace customizations are therefore
+necessary. See the upstream [hook format](https://antigravity.google/docs/hooks/).
+
+`session/new` returns available model IDs and session configuration options.
+The inspected server accepts `session/set_model`,
+`session/set_config_option` with `configId: "thought_level"`, and
+`session/set_mode`. Model choices and thinking levels must be validated against
+the returned options. Acknowledged configuration is not independent evidence
+of which provider model answered. The
+[ACP configuration specification](https://agentclientprotocol.com/protocol/v1/session-config-options)
+defines these session controls.
+
+ACP permission callbacks must be denied for prohibited actions. Existing allow
+rules can skip callbacks, so callbacks alone do not establish read-only
+execution. Filesystem and terminal delegation, workspace containment, inherited
+restrictions, cancellation, and customization suppression require explicit
+tests. Do not weaken existing restrictions or use
+`--dangerously-skip-permissions`. Native file reads were observed without a
+client `fs/read_text_file` request, despite advertising that capability. Client
+filesystem callbacks therefore do not contain every native tool's access;
+the parent execution sandbox remains the filesystem boundary. A denied action
+can finish with `stopReason: "end_turn"` and no answer text: do not report that
+as a successful answer. See the provider's
+[permission rules](https://antigravity.google/docs/permissions/).
+
+Normal CLI startup may write authentication/cache state and normalize settings;
+session-only overrides do not promise byte-for-byte preservation of upstream
+state. No supported headless settings keys named `hooksDisabled`,
+`pluginsDisabled`, or `mcpDisabled` were found in the published
+[settings schema](https://antigravity.google/schemas/v1/settings.json).
+Set `AGY_CLI_DISABLE_AUTO_UPDATE=true` in the child environment, including
+version probes, to keep the validated binary stable; the value is the literal
+`true`. See [CLI updater troubleshooting](https://antigravity.google/docs/cli/troubleshooting?authuser=09).
+
 ## Native subagent visibility
 
 A supported integration is a **native Codex wrapper subagent** that invokes

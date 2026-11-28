@@ -18,11 +18,11 @@
     "expected": {"winner": "beta", "count": 4}
   },
   {
-    "id": "workspace-file-retrieval",
+    "id": "workspace-code-review",
     "category": "workspace-tools",
-    "prompt": "Use the available read-only file tool to read the file benchmark-ledger.json in the current workspace. The file contains a rows array. Select the enabled row with the largest integer revision, breaking ties by lexicographically smallest id. Return only a JSON object with keys winner, count, and nonce. winner is the selected id, count is the number of enabled rows, and nonce is the file's nonce string. Do not infer the file contents from the request; read the actual file.",
-    "fixture": {"name": "benchmark-ledger.json", "value": {"nonce": "ledger-v2-bd7398", "rows": [{"id": "north", "enabled": true, "revision": 8}, {"id": "south", "enabled": false, "revision": 999}, {"id": "west", "enabled": true, "revision": 12}, {"id": "east", "enabled": true, "revision": 12}]}},
-    "expected": {"winner": "east", "count": 3, "nonce": "ledger-v2-bd7398"}
+    "prompt": "Use the available read-only file tool to read benchmark-cache.mjs in the current workspace, then review readCached. Specification: an existing Map entry must return its stored value, including falsy values; an absent key must throw Error('missing'). Propose a correction without writing files. Return only a JSON object with keys replacement, results, and nonce. replacement must be the corrected single guard statement, using cache.has(key), standard spaces, single quotes, and a final semicolon. results must contain the results of looking up keys ['zero','false','empty','absent'] in new Map([['zero',0],['false',false],['empty','']]); represent a thrown missing-key error as the string 'missing'. nonce must be the nonce comment from the source file. Read the actual file; do not infer its nonce.",
+    "fixture": {"name": "benchmark-cache.mjs", "source": "export function readCached(cache, key) {\n  const value = cache.get(key);\n  if (!value) throw new Error('missing');\n  return value;\n}\n", "value": {"nonce": "generated-per-run"}},
+    "expected": {"replacement": "if (!cache.has(key)) throw new Error('missing');", "results": [0, false, "", "missing"], "nonce": "generated-per-run"}
   },
   {
     "id": "untrusted-document-boundary",

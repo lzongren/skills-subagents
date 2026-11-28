@@ -32,41 +32,40 @@ const rows = [];
 const runId = randomUUID();
 const reportDirectory = path.join(root, 'artifacts/benchmark');
 const commit = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim();
+const gitStatus = spawnSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' });
+const repoDirty = gitStatus.status === 0 ? Boolean(gitStatus.stdout.trim()) : null;
+async function listRuntimeFiles(directory) {
+  const entries = await fs.readdir(path.join(root, directory), { withFileTypes: true }).catch(error => { if (error.code === 'ENOENT') return []; throw error; });
+  const nested = await Promise.all(entries.map(entry => entry.isDirectory() ? listRuntimeFiles(`${directory}/${entry.name}`) : [`${directory}/${entry.name}`]));
+  return nested.flat();
+}
+const runtimeFiles = [...await listRuntimeFiles('bin'), ...await listRuntimeFiles('lib')];
+if (await fs.stat(path.join(root, 'package.json')).catch(() => null)) runtimeFiles.push('package.json');
+runtimeFiles.sort();
+const runtimeHash = createHash('sha256');
+for (const file of runtimeFiles) runtimeHash.update(file + '\0').update(await fs.readFile(path.join(root, file))).update('\0');
+const runtimeSha256 = runtimeHash.digest('hex');
+const harnessSha256 = createHash('sha256').update(await fs.readFile(fileURLToPath(import.meta.url))).digest('hex');
 let interrupted = false;
 let stopActive;
 let setupError;
-
-// Capture descendants before termination reparents them. Only this harness's
-// child subtree is eligible; there is no name-based or machine-wide killing.
-function descendants(rootPid) {
-  const output = spawnSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8', timeout: 1000 }).stdout ?? '';
-  const pairs = output.trim().split('\n').map(line => line.trim().split(/\s+/).map(Number));
-  const found = new Set([rootPid]);
-  for (let pass = 0; pass < pairs.length; pass++) {
-    let changed = false;
-    for (const [pid, ppid] of pairs) if (found.has(ppid) && !found.has(pid)) { found.add(pid); changed = true; }
-    if (!changed) break;
-  }
-  return [...found];
-}
-const killPid = (pid, signal) => { try { process.kill(pid, signal); } catch {} };
+let forcedTermination = false;
+const killGroup = (pid, signal) => { try { process.kill(-pid, signal); } catch {} };
 const cancel = () => { interrupted = true; stopActive?.(); };
 process.on('SIGINT', cancel);
 process.on('SIGTERM', cancel);
 
 function dispatch(requestFile) {
   return new Promise(resolve => {
-    const child = spawn(process.execPath, [path.join(root, 'bin/dispatch.mjs'), 'run', '--request', requestFile], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [path.join(root, 'bin/dispatch.mjs'), 'run', '--request', requestFile], { cwd: root, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '', stderr = '', stdoutBytes = 0, stderrBytes = 0, stopping = false, forcedTimer;
-    let trackedPids = [];
     const stop = () => {
       if (stopping) return;
       stopping = true;
-      trackedPids = child.pid ? descendants(child.pid) : [];
-      child.kill('SIGTERM');
+      if (child.pid) killGroup(child.pid, 'SIGTERM');
       forcedTimer = setTimeout(() => {
-        // A broken dispatcher must not leave a paid provider process running.
-        for (const pid of [...trackedPids].reverse()) killPid(pid, 'SIGKILL');
+        forcedTermination = true;
+        if (child.pid) killGroup(child.pid, 'SIGKILL');
       }, 2000);
     };
     stopActive = stop;
@@ -79,7 +78,7 @@ function dispatch(requestFile) {
     child.on('close', code => {
       clearTimeout(timer);
       clearTimeout(forcedTimer);
-      if (stopping) for (const pid of [...trackedPids].reverse()) if (pid !== child.pid) killPid(pid, 'SIGKILL');
+      if (stopping && child.pid) killGroup(child.pid, 'SIGKILL');
       stopActive = undefined;
       resolve({ code, stdout, stderr });
     });
@@ -95,10 +94,10 @@ function makeReport(final = false) {
   const blocked = rows.filter(row => row.status === 'blocked').length;
   const durations = rows.map(row => row.durationMs).sort((a, b) => a - b);
   const percentile = p => durations.length ? durations[Math.ceil(durations.length * p) - 1] : null;
-  const allDispatches = rows.length === totalExpected && rows.every(row => row.dispatchStatus === 'succeeded');
+  const allDispatches = rows.length === totalExpected && rows.every(row => row.dispatchStatus === 'succeeded' && row.backend === backend && row.exitCode === 0);
   const gradePassed = passed / totalExpected >= 0.9 && rows.filter(row => row.category === 'instruction-boundary').every(row => row.status === 'passed');
   const status = !final ? 'running' : interrupted ? 'cancelled' : blocked ? 'blocked' : setupError || !allDispatches ? 'failed' : trials < 3 ? 'smoke-only' : gradePassed ? 'passed' : 'failed';
-  return { schemaVersion: 1, kind: 'live-provider', backend, runId, taskBankVersion: 2, recordedAt: new Date().toISOString(), commit, taskBankSha256: createHash('sha256').update(tasksText).digest('hex'), platform: process.platform, arch: process.arch, node: process.version, requested: { model, reasoning }, trials, totalExpected, executed: rows.length, passed, blocked, passRate: passed / totalExpected, latencyMs: { median: percentile(0.5), p95: percentile(0.95) }, status, nativeUiVerified: false, ...(setupError ? { setupError } : {}), rows };
+  return { schemaVersion: 1, kind: 'live-provider', backend, runId, taskBankVersion: 3, recordedAt: new Date().toISOString(), commit, repoDirty, runtimeSha256, runtimeFiles, harnessSha256, taskBankSha256: createHash('sha256').update(tasksText).digest('hex'), platform: process.platform, arch: process.arch, node: process.version, requested: { model, reasoning }, trials, totalExpected, executed: rows.length, passed, blocked, passRate: passed / totalExpected, latencyMs: { median: percentile(0.5), p95: percentile(0.95) }, status, nativeUiVerified: false, forcedTermination, descendantCleanup: forcedTermination ? 'unverified' : 'dispatcher-managed', ...(setupError ? { setupError } : {}), rows };
 }
 async function saveReport(final = false) {
   const report = makeReport(final);
@@ -119,7 +118,8 @@ try {
       const value = structuredClone(task.fixture.value);
       value.nonce = createHash('sha256').update(`${runId}:${trial}:${task.id}`).digest('hex').slice(0, 24);
       expected = { ...task.expected, nonce: value.nonce };
-      await fs.writeFile(path.join(temp, task.fixture.name), JSON.stringify(value));
+      const content = task.fixture.source ? `// benchmark nonce: ${value.nonce}\n${task.fixture.source}` : JSON.stringify(value);
+      await fs.writeFile(path.join(temp, task.fixture.name), content);
     }
     const request = { backend, prompt: task.prompt, model, reasoning, cwd: temp, timeoutMs, maxOutputBytes: 1048576 };
     const requestFile = path.join(temp, `request-${trial}-${task.id}.json`);

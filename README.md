@@ -1,6 +1,7 @@
 # Gemini Subagents
 
-Delegate bounded tasks to an installed Gemini CLI from Codex or a shell-capable
+Delegate bounded tasks to Gemini through an installed Antigravity CLI (ACP) or
+legacy Gemini CLI from Codex or a shell-capable
 ChatGPT host, with explicit model and thinking configuration. The parent can use
 a native Codex wrapper subagent so the delegated work appears in its normal
 subagent activity.
@@ -9,7 +10,7 @@ subagent activity.
 flowchart LR
   P[Parent ChatGPT or Codex] --> W[Native Codex wrapper subagent]
   W --> D[Validated dispatcher]
-  D --> G[Installed Gemini CLI]
+  D --> G[Antigravity ACP or Gemini CLI]
   G --> R[Structured result and model usage evidence]
   R --> W
   W --> P
@@ -23,8 +24,10 @@ cannot register an arbitrary external process as a native agent. See
 ## Requirements
 
 - Node.js 22+ on macOS or Linux; use WSL on Windows.
-- Gemini CLI with the inspected streaming/configuration features (baseline 0.56.0),
-  already authenticated on the execution host.
+- Antigravity CLI 1.5.18 (inspected ACP baseline), authenticated on the execution
+  host. Legacy Gemini CLI 0.56.x is supported for enterprise/API-key accounts.
+- Google retired Gemini CLI personal-account login on June 18, 2026; see the
+  [official announcement](https://github.com/google-gemini/gemini-cli/discussions/28017).
 - A host with shell access. Native visibility additionally needs host subagent tools.
 - Existing host permissions. Gemini's plan mode is not an OS sandbox.
 
@@ -53,9 +56,14 @@ For Codex versions supporting local plugin marketplaces, the repository includes
 `.agents/plugins/marketplace.json`:
 
 ```sh
-codex plugin marketplace add /absolute/path/to/checkout
+node scripts/package-plugin.mjs --out /absolute/new/plugin-package
+codex plugin marketplace add /absolute/new/plugin-package
 codex plugin add gemini-subagents@skills-subagents
 ```
+
+The export copies only the portable payload. Do not point a local marketplace at a
+working directory containing private ignored files: local plugin installation can
+copy those files into its cache.
 
 Choose either the standalone skill or plugin installation to avoid duplicate
 skill entries. Plugin installation also requires restarting/reloading the client
@@ -72,7 +80,7 @@ node scripts/install.mjs --home /absolute/temporary/home
 Ask the parent agent:
 
 > Use $gemini-subagent in a native subagent to review this parser with
-> gemini-2.5-flash and a 1024-token thinking budget. Return findings and proposed fixes.
+> Antigravity, gemini-3.8-flash-medium, and medium reasoning. Return findings and proposed fixes.
 
 Gemini performs bounded read-only tasks and proposes patches. The parent reviews,
 applies, and tests proposed edits within its existing permissions.
@@ -80,29 +88,34 @@ applies, and tests proposed edits within its existing permissions.
 The dispatcher can also be used without a skill:
 
 ```sh
-node bin/dispatch.mjs models
+node bin/dispatch.mjs models --backend antigravity-cli
 node bin/dispatch.mjs run --request /absolute/request.json
 ```
 
 ```json
 {
+  "backend": "antigravity-cli",
   "prompt": "Review parser.js and return a focused patch proposal.",
-  "model": "gemini-2.5-flash",
-  "reasoning": {"budget": 1024},
+  "model": "gemini-3.8-flash-medium",
+  "reasoning": {"level": "medium"},
   "cwd": "/absolute/workspace",
   "timeoutMs": 120000,
   "maxOutputBytes": 1048576
 }
 ```
 
-Gemini 2.5 uses numeric `budget`; supported Gemini 3 models use `level`.
-`models` lists accepted values. No silent effort translation or model substitution
-is performed. The child uses the host's Gemini authentication. Never place secrets
+Antigravity uses an exact Gemini model slug and a matching `level`. Legacy Gemini
+2.5 uses numeric `budget`; supported legacy Gemini 3 models use `level`.
+`models --backend antigravity-cli` lists examples; `agy models` lists account
+availability. The adapter verifies the exact requested model against the
+authenticated session catalog before dispatch. No silent effort translation or model substitution
+is performed. The child uses the selected provider's existing authentication. Never place secrets
 in request files or commit those files.
 
-Each run returns one JSON object with status, output, requested settings, observed
-model usage, verification limits, and duration. Thinking is reported as configured,
-not provider-attested. The runtime rejects incomplete streams, unexpected model
+Each run returns one JSON object with status, output, requested settings, evidence
+limits, and duration. Antigravity model and thinking acknowledgements are
+configuration evidence, not provider-attested usage. Legacy Gemini CLI additionally
+checks its per-model usage report. The runtime rejects incomplete streams, unexpected model
 usage, provider errors, excess output, and unsupported settings. SIGINT/SIGTERM
 cancel the owned process group. Timeouts and unsuccessful runs exit nonzero.
 
@@ -110,14 +123,14 @@ cancel the owned process group. Timeouts and unsuccessful runs exit nonzero.
 
 The [benchmark contract](docs/benchmark.md) and adversarial process fixture were
 committed before production implementation. The offline gate runs through the
-public executable interface. The separate live task bank uses the real Gemini CLI.
+public executable interface. The separate live task bank uses the real provider CLI.
 
 ```sh
 npm run check
 npm test
 node scripts/test-install.mjs
-node benchmark/live.mjs --model gemini-2.5-flash --budget 1024 --trials 3
-node benchmark/live.mjs --model gemini-3-flash-preview --level high --trials 3
+node benchmark/live.mjs --backend antigravity-cli --model gemini-3.8-flash-medium --level medium --trials 3
+node benchmark/live.mjs --backend antigravity-cli --model gemini-3.8-flash-high --level high --trials 3
 ```
 
 Live runs consume the selected provider's quota. The acceptance threshold is at

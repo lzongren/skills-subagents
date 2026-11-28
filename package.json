@@ -1,6 +1,6 @@
 {
   "name": "skills-subagents",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Benchmark-driven Gemini CLI delegation for Codex and ChatGPT",
   "type": "module",
@@ -8,11 +8,13 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node benchmark/offline.mjs",
+    "test": "node benchmark/offline.mjs && node benchmark/agy-offline.mjs",
     "benchmark:live": "node benchmark/live.mjs",
     "check": "node scripts/check-package.mjs",
     "install:skill": "node scripts/install.mjs",
-    "test:install": "node scripts/test-install.mjs"
+    "test:install": "node scripts/test-install.mjs",
+    "test:package": "node scripts/test-package.mjs",
+    "test:harness": "node benchmark/test-live-harness.mjs"
   },
   "license": "MIT"
 }

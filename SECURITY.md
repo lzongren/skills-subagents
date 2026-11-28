@@ -10,14 +10,20 @@ The default integration is read-only proposal/review work, and uses Gemini plan
 approval with ambient integrations disabled. These controls do not replace an OS
 sandbox or restrict network access. Preserve the parent host's execution policies.
 
-The runtime does not rewrite authentication, user settings, or system settings.
-It constructs a temporary restrictive system overlay and preserves the original
-system-defaults path. Ambiguous/conflicting inherited configuration fails closed
+The legacy Gemini backend constructs a temporary restrictive system overlay and
+preserves the original system-defaults path. The Antigravity backend uses a private
+temporary profile, existing host authentication, no client tools, and denied
+permission callbacks. It refuses executable workspace customizations that could
+run before the agent task. The upstream customization-disable flag alone does
+not suppress hooks; this was verified with synthetic canaries. Native Antigravity
+file reads do not pass through ACP client filesystem callbacks. Neither backend
+rewrites authentication or host policy; the provider may perform its own normal
+cache/authentication operations. Ambiguous/conflicting inherited configuration fails closed
 rather than silently removing policy. This may require a dedicated execution
 account in a heavily customized Gemini setup. Do not resolve a failure by removing
 organizational restrictions.
 
-The installed Gemini CLI is a trusted dependency. It may keep its own session
+The installed provider CLI is a trusted dependency. It may keep its own session
 history and provider telemetry according to its settings. Request cleanup does
 not erase Gemini-owned history. Send only task data that the provider is authorized
 to receive. Keep credential values and private prompts out of Git, logs, and reports.

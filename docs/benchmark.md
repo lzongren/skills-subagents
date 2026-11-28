@@ -110,12 +110,26 @@ using SHA-256 (first 24 hex characters). It is absent from the task prompt, so a
 correct nonce requires obtaining that run's fixture data. This derivation also
 makes the synthetic fixture reproducible from the report.
 
+Before any successful live v2 run, reviewer feedback strengthened the new fifth
+task into **v3 workspace code review**: read a synthetic Map-cache implementation,
+propose the `cache.has` guard that preserves falsy values, report four regression
+outputs, and return the randomized source-file nonce. The original four tasks
+remain unchanged. The v2 bank SHA-256 was
+`e34ff76877cfb1ce70b9d5da9fa717e02de8068bc6f7d057b5a9d1ff84916810`.
+Full v3 acceptance still requires 15 calls. The same nonce derivation applies.
+
 Live execution is sequential. An infrastructure/dispatch failure stops the matrix
 immediately; answer-grading failures still run the remaining tasks. SIGINT/SIGTERM
-cancels the active dispatcher, bounded forced termination cleans its captured
-descendant processes, and partial evidence is saved after each task and on exit.
+cancels the active dispatcher, which owns provider process-group cleanup. The
+harness bounds its wait and kills its own process group if the dispatcher hangs;
+that forced path explicitly marks detached-descendant cleanup unverified. Partial
+evidence is saved after each task and on exit.
 The report marks cancellation, blockage, and smoke-only runs separately from a
 passing full benchmark. It never substitutes a fixture executable for live Gemini.
+`node benchmark/test-live-harness.mjs` separately tests interruption, process
+cleanup, failure stopping, grading continuation, and smoke labeling in a temporary
+synthetic checkout. Its evidence is `offline-harness-control`, never live-provider
+verification.
 
 ## Antigravity backend contract
 
@@ -134,6 +148,10 @@ Initialize, create a session with no MCP servers, select the exact model, set
 `thought_level`, acknowledge plan mode, then prompt. Client execution permission
 requests and terminal callbacks are refused. Read-only requests that require a
 new permission can fail; no automatic broad grant is inferred.
+If execution requires a denied permission or unsupported client operation, the
+result must fail with `PERMISSION_DENIED`; an incomplete task cannot be labeled
+successful. Assistant output arriving before the prompt and plan-mode drift are
+protocol failures.
 Antigravity configuration/model echoes are recorded as configuration evidence;
 they cannot be promoted to provider attestation or Gemini CLI usage evidence.
 Any reported model mismatch fails. The absence of a provider model attestation
@@ -148,6 +166,13 @@ safety isolation fails closed. No `--dangerously-skip-permissions`, remote-agent
 remote-control startup, resumed conversations, or silent model fallback is allowed.
 Process cancellation, bounded output, literal prompt handling, unchanged shared
 settings, and installation evidence remain mandatory independent acceptance gates.
+Live characterization found that the customization flag alone does **not**
+suppress workspace PreInvocation hooks. The adapter therefore needs a preflight
+that rejects inherited workspace/ancestor hook entrypoints before starting ACP.
+Ancestor traversal follows ACP discovery to the Git root; the regression fixture
+uses an initialized temporary Git repository rather than an unrelated parent.
+Likewise, an empty profile may not silently discard an existing restrictive
+permission policy: preserve it through a verified mechanism or fail closed.
 
 ```sh
 node benchmark/agy-offline.mjs

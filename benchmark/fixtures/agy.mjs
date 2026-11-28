@@ -47,7 +47,9 @@ for await(const line of readline.createInterface({input:process.stdin})){
     const match=configured.model.match(/-(low|medium|high)$/);if(match)configured.level=match[1];
     reply(request.id,{});
   }else if(request.method==='session/set_mode'){
-    configured.mode=request.params.modeId;reply(request.id,{});
+    configured.mode=request.params.modeId;
+    if(process.env.BENCH_AGY_EARLY_OUTPUT==='1')emit({method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'unsolicited early answer'}}}});
+    reply(request.id,{});
   }else if(request.method==='session/set_config_option'){
     const {configId,value}=request.params;
     if(configId==='model')configured.model=value;
@@ -67,10 +69,12 @@ for await(const line of readline.createInterface({input:process.stdin})){
     else if(mode==='malformed'){process.stdout.write('{"jsonrpc":invalid}\n');final(request.id);}
     else if(mode==='truncated'){process.exit(0);}
     else if(mode==='error')emit({id:request.id,error:{code:-32603,message:'Synthetic provider failure'}});
+    else if(mode==='empty')reply(request.id,{stopReason:'end_turn'});
     else if(mode==='late_error'){final(request.id);process.exit(17);}
     else if(mode==='mismatch'){
       emit({method:'session/update',params:{sessionId,update:{sessionUpdate:'config_option_update',configOptions:configOptions().map(option=>option.id==='thought_level'?{...option,currentValue:'low'}:option)}}});final(request.id);
     }else if(mode==='duplicate_result'){final(request.id);reply(request.id,{stopReason:'end_turn'});}
+    else if(mode==='mode_drift'){emit({method:'session/update',params:{sessionId,update:{sessionUpdate:'current_mode_update',currentModeId:'auto'}}});final(request.id);}
     else if(mode==='after_result'){final(request.id);emit({method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'late'}}}});}
     else if(mode==='permission'){
       pendingPermission={id:request.id,mode};

@@ -8,8 +8,10 @@ const cancel = () => controller.abort();
 process.on('SIGINT', cancel);
 process.on('SIGTERM', cancel);
 const args = process.argv.slice(2);
-if (args.length === 1 && args[0] === 'models') {
-  process.stdout.write(JSON.stringify({ schemaVersion: 1, backend: 'gemini-cli', models }) + '\n');
+if (args[0] === 'models' && (args.length === 1 || args.length === 3 && args[1] === '--backend' && ['gemini-cli', 'antigravity-cli'].includes(args[2]))) {
+  const { antigravityModels } = await import('../lib/antigravity.mjs');
+  const backend = args[2] ?? 'gemini-cli';
+  process.stdout.write(JSON.stringify({ schemaVersion: 1, backend, catalogSource: backend === 'antigravity-cli' ? 'documented-examples; exact availability is checked against the authenticated ACP session' : 'versioned-adapter', models: backend === 'antigravity-cli' ? antigravityModels : models, backends: { 'gemini-cli': models, 'antigravity-cli': antigravityModels } }) + '\n');
 } else {
   let input;
   if (args.length === 3 && args[0] === 'run' && args[1] === '--request') {

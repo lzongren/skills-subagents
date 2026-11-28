@@ -1,18 +1,25 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "gemini-subagents",
-  "version": "0.1.0",
-  "description": "Delegate bounded tasks to installed Gemini CLI through visible Codex wrapper subagents.",
+  "version": "0.2.0",
+  "description": "Delegate Gemini tasks through installed Antigravity or Gemini CLI with visible Codex wrapper subagents.",
   "license": "MIT",
-  "keywords": ["gemini", "subagents", "codex", "delegation"],
+  "keywords": [
+    "gemini",
+    "subagents",
+    "codex",
+    "delegation"
+  ],
   "extensions": {
     "com.openai": {
       "interface": {
         "displayName": "Gemini Subagents",
-        "shortDescription": "Delegate to Gemini CLI with model and thinking selection",
-        "longDescription": "Use native Codex wrapper subagents to supervise installed Gemini CLI. Gemini executes tasks while Codex retains the visible native subagent thread. Requires Node.js 22+, Gemini CLI, and authentication on the execution host.",
+        "shortDescription": "Gemini subagents with model and thinking selection",
+        "longDescription": "Native Codex wrapper subagents supervise Gemini through installed Antigravity ACP or legacy Gemini CLI. Requires Node.js 22+ and authenticated provider CLI on the execution host.",
         "category": "Developer Tools",
-        "capabilities": ["Read"]
+        "capabilities": [
+          "Read"
+        ]
       }
     }
   }
