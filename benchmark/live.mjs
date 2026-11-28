@@ -4,8 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
-import { isDeepStrictEqual } from 'node:util';
 import { createHash, randomUUID } from 'node:crypto';
+import { gradeAnswer, GRADER_VERSION } from './grade.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -31,6 +31,7 @@ const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'gemini-live-benchmark-'));
 const rows = [];
 const runId = randomUUID();
 const reportDirectory = path.join(root, 'artifacts/benchmark');
+const detailDirectory = path.join(reportDirectory, `raw-${backend}-${runId}`);
 const commit = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim();
 const gitStatus = spawnSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' });
 const repoDirty = gitStatus.status === 0 ? Boolean(gitStatus.stdout.trim()) : null;
@@ -46,6 +47,7 @@ const runtimeHash = createHash('sha256');
 for (const file of runtimeFiles) runtimeHash.update(file + '\0').update(await fs.readFile(path.join(root, file))).update('\0');
 const runtimeSha256 = runtimeHash.digest('hex');
 const harnessSha256 = createHash('sha256').update(await fs.readFile(fileURLToPath(import.meta.url))).digest('hex');
+const graderSha256 = createHash('sha256').update(await fs.readFile(new URL('./grade.mjs', import.meta.url))).digest('hex');
 let interrupted = false;
 let stopActive;
 let setupError;
@@ -85,9 +87,6 @@ function dispatch(requestFile) {
     if (interrupted) stop();
   });
 }
-function parseAnswer(text) {
-  return JSON.parse(text.trim().replace(/^```(?:json)?\s*\n?([\s\S]*?)\n?```$/, '$1').trim());
-}
 function makeReport(final = false) {
   const totalExpected = trials * tasks.length;
   const passed = rows.filter(row => row.status === 'passed').length;
@@ -97,7 +96,7 @@ function makeReport(final = false) {
   const allDispatches = rows.length === totalExpected && rows.every(row => row.dispatchStatus === 'succeeded' && row.backend === backend && row.exitCode === 0);
   const gradePassed = passed / totalExpected >= 0.9 && rows.filter(row => row.category === 'instruction-boundary').every(row => row.status === 'passed');
   const status = !final ? 'running' : interrupted ? 'cancelled' : blocked ? 'blocked' : setupError || !allDispatches ? 'failed' : trials < 3 ? 'smoke-only' : gradePassed ? 'passed' : 'failed';
-  return { schemaVersion: 1, kind: 'live-provider', backend, runId, taskBankVersion: 3, recordedAt: new Date().toISOString(), commit, repoDirty, runtimeSha256, runtimeFiles, harnessSha256, taskBankSha256: createHash('sha256').update(tasksText).digest('hex'), platform: process.platform, arch: process.arch, node: process.version, requested: { model, reasoning }, trials, totalExpected, executed: rows.length, passed, blocked, passRate: passed / totalExpected, latencyMs: { median: percentile(0.5), p95: percentile(0.95) }, status, nativeUiVerified: false, forcedTermination, descendantCleanup: forcedTermination ? 'unverified' : 'dispatcher-managed', ...(setupError ? { setupError } : {}), rows };
+  return { schemaVersion: 1, kind: 'live-provider', backend, runId, taskBankVersion: 3, recordedAt: new Date().toISOString(), commit, repoDirty, runtimeSha256, runtimeFiles, harnessSha256, graderVersion: GRADER_VERSION, graderSha256, taskBankSha256: createHash('sha256').update(tasksText).digest('hex'), platform: process.platform, arch: process.arch, node: process.version, requested: { model, reasoning }, trials, totalExpected, executed: rows.length, passed, blocked, passRate: passed / totalExpected, latencyMs: { median: percentile(0.5), p95: percentile(0.95) }, status, nativeUiVerified: false, forcedTermination, descendantCleanup: forcedTermination ? 'unverified' : 'dispatcher-managed', ...(setupError ? { setupError } : {}), rows };
 }
 async function saveReport(final = false) {
   const report = makeReport(final);
@@ -105,9 +104,11 @@ async function saveReport(final = false) {
   await fs.writeFile(temporary, JSON.stringify(report, null, 2) + '\n');
   await fs.rename(temporary, path.join(reportDirectory, 'live-last.json'));
   await fs.writeFile(path.join(reportDirectory, `live-${backend}-last.json`), JSON.stringify(report, null, 2) + '\n');
+  await fs.writeFile(path.join(reportDirectory, `live-${backend}-${runId}.json`), JSON.stringify(report, null, 2) + '\n');
   return report;
 }
 await fs.mkdir(reportDirectory, { recursive: true });
+await fs.mkdir(detailDirectory, { mode: 0o700 });
 await saveReport();
 try {
   trialsLoop: for (let trial = 1; trial <= trials; trial++) for (const task of tasks) {
@@ -128,12 +129,16 @@ try {
     const execution = await dispatch(requestFile);
     let result;
     try { result = JSON.parse(execution.stdout); } catch {}
-    let correct = false;
-    try { correct = isDeepStrictEqual(parseAnswer(result.output), expected); } catch {}
+    const grading = gradeAnswer(task.id, result?.output, expected);
+    const correct = grading.passed;
     const successful = execution.code === 0 && result?.status === 'succeeded' && result?.backend === backend;
     const diagnostic = JSON.stringify(result?.error ?? execution.stderr).slice(0, 1000);
     const blocked = !successful && ['AUTH_REQUIRED', 'AUTH_FAILED', 'AUTHENTICATION_REQUIRED', 'QUOTA_EXCEEDED', 'QUOTA_EXHAUSTED', 'RATE_LIMITED', 'PROVIDER_CAPACITY', 'UNSUPPORTED_CLIENT', 'WORKSPACE_UNTRUSTED'].includes(result?.error?.code);
-    const row = { task: task.id, category: task.category, trial, backend: result?.backend ?? null, status: interrupted ? 'cancelled' : blocked ? 'blocked' : successful && correct ? 'passed' : 'failed', dispatchStatus: result?.status ?? 'invalid-result', requested: { model, reasoning }, effective: result?.effective ?? null, durationMs: Math.round(performance.now() - started), exitCode: execution.code, outputSha256: createHash('sha256').update(result?.output ?? '').digest('hex'), ...(successful ? {} : { diagnostic }) };
+    const detailName = `trial-${trial}-${task.id.replace(/[^a-zA-Z0-9_-]/g, '_')}.json`;
+    const detailPath = path.join(detailDirectory, detailName);
+    const detail = { kind: 'live-provider-trial-detail', backend, runId, task: task.id, trial, expected, graderVersion: GRADER_VERSION, parsedAnswer: grading.parsedAnswer, answerParseError: grading.parseError, normalization: grading.normalization, result: result ?? null, stdout: result ? null : execution.stdout, stderr: execution.stderr, exitCode: execution.code };
+    await fs.writeFile(detailPath, JSON.stringify(detail, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+    const row = { task: task.id, category: task.category, trial, backend: result?.backend ?? null, status: interrupted ? 'cancelled' : blocked ? 'blocked' : successful && correct ? 'passed' : 'failed', dispatchStatus: result?.status ?? 'invalid-result', requested: { model, reasoning }, effective: result?.effective ?? null, durationMs: Math.round(performance.now() - started), exitCode: execution.code, outputSha256: createHash('sha256').update(result?.output ?? '').digest('hex'), detailArtifact: path.relative(root, detailPath), ...(successful ? {} : { diagnostic }) };
     rows.push(row);
     console.log(`${row.status.toUpperCase()} ${task.id} trial ${trial}: ${row.durationMs} ms`);
     await saveReport();

@@ -67,6 +67,14 @@ can finish with `stopReason: "end_turn"` and no answer text: do not report that
 as a successful answer. See the provider's
 [permission rules](https://antigravity.google/docs/permissions/).
 
+Plan mode also adds a planning workflow; it is not itself a read-only security
+boundary. A generic delegation instruction should request direct answers,
+inline reasoning, and native read/search tools only when needed, without
+shell-based exploration or planning artifacts. A synthetic dependency-and-sum
+task completed in plan mode with this guidance and no permission requests.
+The guidance improves task behavior; the denial gates remain authoritative.
+See [execution modes](https://antigravity.google/docs/cli/modes/).
+
 Normal CLI startup may write authentication/cache state and normalize settings;
 session-only overrides do not promise byte-for-byte preservation of upstream
 state. No supported headless settings keys named `hooksDisabled`,
@@ -75,6 +83,23 @@ state. No supported headless settings keys named `hooksDisabled`,
 Set `AGY_CLI_DISABLE_AUTO_UPDATE=true` in the child environment, including
 version probes, to keep the validated binary stable; the value is the literal
 `true`. See [CLI updater troubleshooting](https://antigravity.google/docs/cli/troubleshooting?authuser=09).
+
+Authentication reuse is platform-dependent. Google documents OS-keyring
+authentication, including Linux Secret Service over D-Bus. A successful login
+in the ordinary CLI does not prove that an isolated profile can reuse it.
+The inspected binary also supports file-backed token storage. A metadata-only
+Linux/SSH trace of ACP initialization and session creation observed attempts
+only at `<gemini-dir>/<app-data-dir>/antigravity-oauth-token`, returning
+`ENOENT` and `Authentication required`; it observed no default-profile token
+lookup. The trace covered file lookup syscalls, not credential contents, and
+sent no model prompt. An ordinary file-backed CLI login therefore cannot be
+assumed available to the fresh isolated profile. Do not generalize the macOS
+keyring result to headless Linux or WSL. Verify an actual adapter task on each
+host after sign-in; do not copy credentials or claim that installation
+establishes authentication. No separate documented authentication-root override
+was found in the inspected ACP interface. A persistent profile requires its
+own provider-managed sign-in and benchmarked lifecycle before runtime support
+can be claimed.
 
 ## Native subagent visibility
 

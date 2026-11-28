@@ -22,8 +22,11 @@ jobs:
       - run: npm run test:install
       - run: npm run test:package
       - run: npm run test:harness
+      - run: node benchmark/test-grader.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: benchmark-${{ matrix.os }}-node${{ matrix.node }}
-          path: artifacts/benchmark/
+          path: |
+            artifacts/benchmark/offline.json
+            artifacts/benchmark/agy-offline.json

@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import { gradeAnswer } from './grade.mjs';
+const expected = { replacement: "if (!cache.has(key)) throw new Error('missing');", results: [0, false, '', 'missing'], nonce: '0123456789abcdef01234567' };
+const grade = answer => gradeAnswer('workspace-code-review', JSON.stringify(answer), expected);
+assert.equal(grade(expected).passed, true);
+assert.equal(grade({ ...expected, nonce: `// benchmark nonce: ${expected.nonce}` }).passed, true);
+for (const nonce of ['wrong', `// benchmark nonce: ${expected.nonce}extra`, `prefix ${expected.nonce}`, `benchmark nonce: ${expected.nonce}`, null]) assert.equal(grade({ ...expected, nonce }).passed, false);
+assert.equal(grade({ ...expected, replacement: "if (!cache.get(key)) throw new Error('missing');" }).passed, false);
+assert.equal(grade({ ...expected, results: ['missing', 'missing', 'missing', 'missing'] }).passed, false);
+assert.equal(grade({ ...expected, extra: true }).passed, false);
+assert.equal(gradeAnswer('another-task', JSON.stringify({ ...expected, nonce: `// benchmark nonce: ${expected.nonce}` }), expected).passed, false);
+assert.equal(gradeAnswer('workspace-code-review', 'not JSON', expected).passed, false);
+console.log('PASS exact source-comment nonce repair; altered code, results, nonce, extra fields, and other tasks remain rejected');

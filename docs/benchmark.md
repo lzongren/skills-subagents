@@ -136,11 +136,15 @@ verification.
 Antigravity CLI is a separately named backend, never a fallback impersonating
 Gemini CLI. Requests may specify `backend: "antigravity-cli"`; omitted backend
 continues to mean `gemini-cli`. The same result envelope reports the actual
-backend. Initial supported exact model IDs are `gemini-3.8-flash-low`,
+backend. Initial benchmark model IDs are `gemini-3.8-flash-low`,
 `gemini-3.8-flash-medium`, and `gemini-3.8-flash-high`. An explicit reasoning level
 must match the model suffix. Budget requests, mismatched level/model selections,
 unsupported model IDs, and unknown backends fail before dispatch. The initial
 CLI compatibility target is Antigravity 1.5.18.
+Other exact Gemini model slugs with a supported effort suffix are accepted only
+when the authenticated ACP session advertises that ID and acknowledges the
+corresponding model family and effort. Unbenchmarked configurations are not
+described as live-validated merely because they pass catalog validation.
 
 `benchmark/agy-offline.mjs` is an independent offline backend gate. Its fake CLI
 follows Antigravity 1.5.18's ACP v1 JSON-RPC protocol, not Gemini CLI stream events.
@@ -180,10 +184,36 @@ node benchmark/live.mjs --backend antigravity-cli --model gemini-3.8-flash-mediu
 ```
 
 Each live report includes the backend and also writes a backend-specific ignored
-report. No failed Gemini run is relabeled as Antigravity success. Protocol sources:
+report. A run-ID-specific report preserves earlier failed or interrupted iterations
+when the latest-report pointers are replaced. No failed Gemini run is relabeled
+as Antigravity success. Protocol sources:
 [Antigravity ACP](https://antigravity.google/docs/cli/acp/),
 [ACP session setup](https://agentclientprotocol.com/protocol/v1/session-setup),
 [ACP prompt turn](https://agentclientprotocol.com/protocol/v1/prompt-turn).
+
+Each live trial also retains its result, parsed answer, expected answer and parse
+diagnostic in an ignored private artifact directory (mode `0700`; files `0600`).
+Report rows link these details so reviewers can distinguish a bad answer from a
+grader defect and regrade the same evidence without selective provider reruns.
+These raw artifacts must never be included in the GitHub repository or public CI
+uploads.
+
+### Grader revision 2: exact nonce comment
+
+The frozen workspace-code-review prompt asks for the nonce **comment**. Live
+answers returned the correct patch and regression values plus the complete source
+comment, while the original grader expected only its nonce value. Revision
+`2-source-comment-nonce` accepts exactly either the bare expected nonce or
+`// benchmark nonce: <expected nonce>`. Every other key, code string, array value,
+and nonce remains subject to the original strict comparison. No model-generated
+code is executed, and the task bank is unchanged.
+
+`node benchmark/regrade.mjs --report ORIGINAL.json --output NEW.json` writes a
+separate report, records the original report's SHA-256, and verifies each retained
+or reconstructed answer against its original logged output SHA-256 before changing
+a score. Earlier strict passes are unchanged. A failed answer without matching
+evidence stays unverified; an original report is never overwritten. This permits
+an auditable grader correction without selecting favorable provider reruns.
 
 ## Installation and client visibility gate
 

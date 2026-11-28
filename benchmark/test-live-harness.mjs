@@ -14,7 +14,7 @@ const alive=pid=>{try{process.kill(pid,0);return true;}catch{return false;}};
 const kill=pid=>{try{process.kill(pid,'SIGKILL');}catch{}};
 try{
   await fs.mkdir(path.join(temp,'benchmark'),{recursive:true});await fs.mkdir(path.join(temp,'bin'));
-  for(const name of ['live.mjs','tasks.json'])await fs.copyFile(path.join(root,'benchmark',name),path.join(temp,'benchmark',name));
+  for(const name of ['live.mjs','grade.mjs','tasks.json'])await fs.copyFile(path.join(root,'benchmark',name),path.join(temp,'benchmark',name));
   await fs.copyFile(path.join(root,'benchmark/fixtures/dispatch-control.mjs'),path.join(temp,'bin/dispatch.mjs'));
   async function run(scenario,trials=3){
     const pidFile=path.join(temp,'pids.json');await fs.rm(pidFile,{force:true});
