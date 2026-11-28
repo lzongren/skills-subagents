@@ -12,7 +12,7 @@ sandbox or restrict network access. Preserve the parent host's execution policie
 
 The legacy Gemini backend constructs a temporary restrictive system overlay and
 preserves the original system-defaults path. The Antigravity backend uses a private
-temporary profile, existing host authentication, no client tools, and denied
+temporary profile or a validated dedicated persistent profile, existing host authentication, no client tools, and denied
 permission callbacks. It refuses executable workspace customizations that could
 run before the agent task. The upstream customization-disable flag alone does
 not suppress hooks; this was verified with synthetic canaries. Native Antigravity
@@ -26,7 +26,18 @@ organizational restrictions.
 The installed provider CLI is a trusted dependency. It may keep its own session
 history and provider telemetry according to its settings. Request cleanup does
 not erase Gemini-owned history. Send only task data that the provider is authorized
-to receive. Keep credential values and private prompts out of Git, logs, and reports.
+to receive. Keep credential values and private prompts out of Git and public logs
+or reports. Retained private provider results may repeat task content.
+
+The optional MCP bridge exposes a fixed operator-configured workspace to one
+trusted operator. It accepts no remote executable or filesystem-path overrides.
+Its private journal retains bounded job results and idempotency metadata; original
+pending prompts are memory-only in the bridge. Keep its configuration, state and
+provider profile outside the workspace. Native reads depend on pinned provider
+permission checks; a standalone tunnel process does not inherit Codex's OS sandbox.
+Use an isolated execution context for untrusted remote workloads. A retained key
+prevents duplicate dispatch only until its documented retention expires. Interrupted
+jobs are never replayed automatically.
 
 No network listener, SSH configuration change, authentication transfer, or public
 service deployment is included. ChatGPT cloud/web access requires explicit
