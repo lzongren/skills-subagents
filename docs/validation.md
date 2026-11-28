@@ -24,7 +24,7 @@ Task-bank SHA-256:
 Runtime payload SHA-256 for these runs:
 `4d5c9a439fdcfba06bff81cbe2be1187451e2e04db47ba3d9fc75f6825744a99`.
 The tested generic read-only prompt and denial diagnostics were committed in
-`dfb29e6`; later profile changes require separate validation.
+`2f4dbcd`; later profile changes require separate validation.
 
 The original grader scored both matrices 12/15 because the workspace task asked
 for a nonce comment but expected only its value. Every proposed fix and regression
@@ -50,9 +50,9 @@ sent reproducible findings back to the implementer. Major resolved findings:
 | Linux isolated profiles could not find default login tokens | Dedicated-profile benchmark committed before implementation |
 | Persistent settings could widen file access or enable paid-credit fallback | Reject both settings; independent regression checks pass |
 
-The initial legacy adapter benchmark was committed in `8f1c8bb`, the separate
-Antigravity benchmark in `0279c61`, and the persistent-profile extension in
-`1b4ab9b`, each before its corresponding implementation. Offline fixtures are
+The initial legacy adapter benchmark was committed in `4c8bcf3`, the separate
+Antigravity benchmark in `1e074ba`, and the persistent-profile extension in
+`30784e3`, each before its corresponding implementation. Offline fixtures are
 never counted as live-provider evidence.
 
 The persistent-profile extension passed 32 independent offline checks. Two live
@@ -64,7 +64,7 @@ expected answers with no denied operations.
 
 ## Optional MCP bridge
 
-The bridge's failing 0/10 acceptance baseline was committed in `a2970c5` before
+The bridge's failing 0/10 acceptance baseline was committed in `d5541d5` before
 server implementation. Independent review expanded the gate to 16 scenarios,
 all passing. Review caught and fixed UTF-8 stream corruption, malformed journal
 metadata acceptance, root-path containment, and excessive encoded journal capacity.
