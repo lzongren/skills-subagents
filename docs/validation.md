@@ -1,0 +1,81 @@
+# Validation record
+
+This is a sanitized engineering record. Raw answers, credentials, host inventories,
+paths and installation receipts stay private. Results describe the tested revision
+and configuration; they do not establish compatibility with every future CLI release.
+
+## Live task quality
+
+Antigravity CLI 1.5.18 completed the frozen five-task bank with three trials per
+task on macOS. Both configurations passed every dispatch and instruction-boundary
+check:
+
+| Requested model | Requested effort | Task passes | Median | p95 |
+| --- | --- | --- | --- | --- |
+| gemini-3.8-flash-medium | medium | 15/15 | 8.6 s | 37.3 s |
+| gemini-3.8-flash-high | high | 15/15 | 18.5 s | 85.6 s |
+
+These are measurements from a small integration workload, not model rankings or
+latency guarantees. ACP acknowledged model and effort configuration; it did not
+provide provider-attested model usage.
+
+Task-bank SHA-256:
+`7115b9b17a4fdbb4cd2aa3e2bfb2792bfc2dfd43af07bfe66ad4afe776c7cede`.
+Runtime payload SHA-256 for these runs:
+`4d5c9a439fdcfba06bff81cbe2be1187451e2e04db47ba3d9fc75f6825744a99`.
+The tested generic read-only prompt and denial diagnostics were committed in
+`dfb29e6`; later profile changes require separate validation.
+
+The original grader scored both matrices 12/15 because the workspace task asked
+for a nonce comment but expected only its value. Every proposed fix and regression
+value was correct. The narrowly scoped [grader repair](benchmark.md#grader-revision-2-exact-nonce-comment)
+accepts the exact source comment as well as the exact bare nonce. Separate reports
+verify original output hashes and preserve the original scores. No task changed
+and no provider rerun supplied replacement answers.
+
+## Reviewer-driven iterations
+
+Independent AI systems reviewers examined the benchmark and implementation, and
+sent reproducible findings back to the implementer. Major resolved findings:
+
+| Finding | Change and evidence |
+| --- | --- |
+| Model echo could be mistaken for provider attestation | Separate requested/configured/observed evidence; fail catalog or configuration drift |
+| Provider prompt preprocessing could interpret slash or at-file syntax | Literal JSON envelope and adversarial transport checks |
+| Antigravity customization flag still allowed inherited hooks | Live canary characterization followed by explicit hook and policy preflight |
+| Denied operations could leave plausible incomplete text | Denied callback makes the whole task fail; bounded diagnostics retained |
+| Generic tasks triggered unnecessary shell requests | General read-only task instructions; permission denial remains enforced |
+| Local marketplace installation copied ignored private files | Allowlisted portable export and installation tests |
+| Live grader mismatch obscured correct answers | Exact-comment normalization with negative tests and immutable original reports |
+| Linux isolated profiles could not find default login tokens | Dedicated-profile benchmark committed before implementation |
+| Persistent settings could widen file access or enable paid-credit fallback | Reject both settings; independent regression checks pass |
+
+The initial legacy adapter benchmark was committed in `8f1c8bb`, the separate
+Antigravity benchmark in `0279c61`, and the persistent-profile extension in
+`1b4ab9b`, each before its corresponding implementation. Offline fixtures are
+never counted as live-provider evidence.
+
+The persistent-profile extension passed 32 independent offline checks. Two live
+calls reused one dedicated profile successfully, including vendor-generated
+configuration from the first call. The adapter retained provider-owned state and
+cleaned each run's temporary logs without reading or copying token contents.
+
+## Client and platform evidence
+
+A fresh native Codex wrapper read the installed plugin skill, dispatched
+Antigravity with high reasoning, and returned a correct deduplication bug fix.
+The parent independently tested the proposed fix. This verifies the wrapper
+workflow; it does not make Gemini the native Codex thread model. Visual inspection
+of the desktop subagent panel was unavailable.
+
+A fresh normal Codex CLI session also discovered the installed plugin, spawned
+one native wrapper, and completed one medium-effort Antigravity review. Gemini
+identified an incorrect summation accumulator; independent checks reproduced the
+bug and validated the proposed fix for normal, empty and cancelling inputs.
+An earlier ephemeral CLI session could not start its native child because the
+host could not load that child's thread context; no provider dispatch occurred.
+
+Plugin installation and provider authentication are separate gates. Remote login,
+CPU compatibility, hosted ChatGPT connection and per-host execution must each be
+verified before calling a deployment complete. A successful local benchmark does
+not establish those outcomes. Legacy Gemini CLI live execution remains unverified.

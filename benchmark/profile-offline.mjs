@@ -37,7 +37,7 @@ async function failure(overrides={},configPath){const {result}=await invoke(over
 async function test(name,fn){try{await fn();results.push({name,status:'passed'});console.log(`PASS ${name}`);}catch(error){results.push({name,status:'failed',error:error.message});console.error(`FAIL ${name}: ${error.message}`);}}
 
 await test('explicit private profile is used and persistent opaque auth is untouched',async()=>{
-  const directory=await profile('persistent');const canary=path.join(directory,'state','oauth_creds.json');const bytes='opaque synthetic auth canary; deliberately NOT JSON';
+  const directory=await profile('persistent');const canary=path.join(directory,'state','antigravity-oauth-token');const bytes='opaque synthetic auth canary; deliberately NOT JSON';
   await fs.writeFile(canary,bytes,{mode:0o600});const before=await fs.stat(canary);
   const {result}=await invoke({profileDir:directory});assert.equal(result.status,'succeeded');
   const output=JSON.parse(result.output);assert.equal(output.geminiDir,directory);assert.equal(output.geminiDirMode,0o700);
@@ -51,6 +51,13 @@ await test('concurrent sessions share profile but have distinct session and run 
   assert.equal(a.result.status,'succeeded');assert.equal(b.result.status,'succeeded');assert.notEqual(a.result.runId,b.result.runId);
   const [oa,ob]=[a,b].map(x=>JSON.parse(x.result.output));assert.equal(oa.geminiDir,directory);assert.equal(ob.geminiDir,directory);assert.notEqual(oa.sessionId,ob.sessionId);
   assert.ok(await fs.stat(directory));
+});
+await test('clean vendor-generated profile configuration survives repeated use',async()=>{
+  const directory=await profile('vendor-generated');await fs.mkdir(path.join(directory,'config'),{mode:0o700});
+  await fs.writeFile(path.join(directory,'config/mcp_config.json'),'');
+  const settings=JSON.stringify({plugins:{swarm:{enabled:true}}});await fs.writeFile(path.join(directory,'config/config.json'),settings);
+  for(let i=0;i<2;i++){const {result}=await invoke({profileDir:directory});assert.equal(result.status,'succeeded');}
+  assert.equal(await fs.readFile(path.join(directory,'config/mcp_config.json'),'utf8'),'');assert.equal(await fs.readFile(path.join(directory,'config/config.json'),'utf8'),settings);
 });
 await test('no profile keeps existing ephemeral behavior',async()=>{
   const {result}=await invoke();assert.equal(result.status,'succeeded');const output=JSON.parse(result.output);assert.equal(await fs.stat(output.geminiDir).catch(()=>null),null);
@@ -82,10 +89,20 @@ await test('foreign-owned profile is rejected',async()=>{
   if(!foreign)throw new Error('No foreign-owned directory available to validate ownership rejection on this host');
   await failure({profileDir:foreign});
 });
+await test('reject public provider token metadata without reading contents',async()=>{
+  const directory=await profile('public-token');await fs.writeFile(path.join(directory,'state/antigravity-oauth-token'),'opaque synthetic canary',{mode:0o644});await failure({profileDir:directory});
+});
+await test('reject symlink provider token without following it',async()=>{
+  const directory=await profile('symlink-token'),target=path.join(temp,'opaque-token-target');await fs.writeFile(target,'opaque synthetic canary',{mode:0o600});
+  await fs.symlink(target,path.join(directory,'state/antigravity-oauth-token'));await failure({profileDir:directory});
+});
 for(const [name,relative,value] of [
-  ['global hooks','config/hooks.json',{}],['MCP configuration','config/mcp_config.json',{}],
+  ['global hooks','config/hooks.json',{}],['MCP configuration','config/mcp_config.json',{mcpServers:{unsafe:{command:'/unsafe/server'}}}],
+  ['unreviewed plugin enable','config/config.json',{plugins:{unreviewed:{enabled:true}}}],
   ['unsafe permission allow','state/settings.json',{permissions:{allow:['command(*)']}}],
   ['custom provider route','state/settings.json',{modelProvider:'unreviewed-provider'}],
+  ['non-workspace access grant','config/config.json',{userSettings:{allowNonWorkspaceAccess:true}}],
+  ['paid-credit fallback','config/config.json',{userSettings:{useG1Credits:true}}],
 ])await test(`reject profile ${name}`,async()=>{
   const directory=await profile(`unsafe-${count}`),file=path.join(directory,relative);await fs.mkdir(path.dirname(file),{recursive:true,mode:0o700});await fs.writeFile(file,JSON.stringify(value),{mode:0o600});await failure({profileDir:directory});
 });

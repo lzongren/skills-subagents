@@ -220,6 +220,13 @@ It verifies data preservation, cleanup, selection precedence, concurrency, and
 negative path/permission cases. This is not proof that a real host is logged in;
 each Linux/VPS deployment still requires an actual provider dispatch using that
 host's established authentication.
+Real ACP characterization also establishes the clean reusable baseline:
+`config/mcp_config.json` is zero bytes and `config/config.json` contains
+`{"plugins":{"swarm":{"enabled":true}}}` for the vendor's built-in plugin.
+Those exact neutral/vendor defaults must survive repeated use. Nonempty MCP
+server registrations or arbitrary plugin enables remain rejected. The credential
+canary uses the real fallback token filename but contains only synthetic opaque
+bytes; no authentication file from the operator is read by the benchmark.
 
 Each live trial also retains its result, parsed answer, expected answer and parse
 diagnostic in an ignored private artifact directory (mode `0700`; files `0600`).

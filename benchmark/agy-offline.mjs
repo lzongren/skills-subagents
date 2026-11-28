@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const temp=await fs.mkdtemp(path.join(os.tmpdir(),'agy-adapter-benchmark-'));
+const neutralConfig=path.join(temp,'local-config.json');
+await fs.writeFile(neutralConfig,JSON.stringify({schemaVersion:1,antigravity:{}}),{mode:0o600});
 const results=[];
 let count=0;
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -19,7 +21,7 @@ async function invoke(overrides={},cancelFile,environment={}) {
   const request={backend:'antigravity-cli',prompt:'BENCH_MODE=normal Return a result.',model:'gemini-3.8-flash-medium',reasoning:{level:'medium'},cwd,timeoutMs:5000,maxOutputBytes:65536,executable:path.join(root,'benchmark/fixtures/agy.mjs'),...overrides};
   const file=path.join(temp,`request-${n}.json`);
   await fs.writeFile(file,JSON.stringify(request));
-  const child=spawn(process.execPath,[path.join(root,'bin/dispatch.mjs'),'run','--request',file],{cwd:root,env:{...process.env,...environment},stdio:['ignore','pipe','pipe']});
+  const child=spawn(process.execPath,[path.join(root,'bin/dispatch.mjs'),'run','--request',file],{cwd:root,env:{...process.env,SKILLS_SUBAGENTS_CONFIG:neutralConfig,...environment},stdio:['ignore','pipe','pipe']});
   let stdout='',stderr='',expired=false;
   child.stdout.setEncoding('utf8');child.stderr.setEncoding('utf8');
   child.stdout.on('data',chunk=>stdout+=chunk);child.stderr.on('data',chunk=>stderr+=chunk);

@@ -22,7 +22,7 @@ the Gemini executable field or bypassing provider restrictions.
 ## Antigravity protocol baseline
 
 Antigravity CLI 1.5.18 was inspected separately. Its headless JSON format is
-different from Gemini CLI's. The proposed integration uses **ACP version 1**,
+different from Gemini CLI's. The adapter uses **ACP version 1**,
 JSON-RPC over stdin/stdout, rather than translating Gemini arguments. ACP
 reuses the CLI's installed authentication. See Google's
 [ACP integration guide](https://antigravity.google/docs/ide/extensions/acp).
@@ -43,7 +43,8 @@ harmless `PreInvocation` marker hooks in both the temporary global config and
 workspace `.agents/hooks.json`; both ran with the flag set to `false`, as well
 as in a positive control with `true`. An empty temporary global profile and
 preflight rejection of executable workspace customizations are therefore
-necessary. See the upstream [hook format](https://antigravity.google/docs/hooks/).
+necessary. A persistent profile must pass the same checks before every run.
+See the upstream [hook format](https://antigravity.google/docs/hooks/).
 
 `session/new` returns available model IDs and session configuration options.
 The inspected server accepts `session/set_model`,
@@ -97,9 +98,34 @@ assumed available to the fresh isolated profile. Do not generalize the macOS
 keyring result to headless Linux or WSL. Verify an actual adapter task on each
 host after sign-in; do not copy credentials or claim that installation
 establishes authentication. No separate documented authentication-root override
-was found in the inspected ACP interface. A persistent profile requires its
-own provider-managed sign-in and benchmarked lifecycle before runtime support
-can be claimed.
+was found in the inspected ACP interface.
+
+The adapter accepts an explicit `profileDir` for provider-managed authentication
+that must survive across runs. This must be an existing, user-owned directory
+with mode `0700`; the adapter passes it as `--gemini-dir` with
+`--app-data-dir state`. Sign in through the provider's own command:
+
+```sh
+agy acp --gemini-dir /absolute/private/provider-profile --app-data-dir state --login
+```
+
+The adapter neither opens nor copies token contents. It validates relevant
+configuration and token-file metadata, and refuses executable customizations
+or incompatible policies. Existing default-profile restrictions are still
+checked. A clean provider startup creates an empty `config/mcp_config.json`
+and `config/config.json` containing the builtin swarm setting; those observed
+defaults are allowed so the profile can be reused. This does not establish
+that every provider builtin is disabled.
+
+Persistent profiles retain provider-owned authentication, caches, databases,
+and potentially conversation state. Only the adapter's separate per-run
+temporary files are removed. The result marks this with
+`stateRetention: "persistent-provider-profile"`. Without `profileDir`, the
+profile remains temporary. Local defaults may name the profile and executable
+in a private mode-`0600` `~/.config/skills-subagents/config.json`; this is
+machine configuration and must remain outside Git. Repeated macOS provider
+tasks establish reuse on that tested host; a Linux lookup trace or an offline
+fixture does not establish authenticated Linux/WSL operation.
 
 ## Native subagent visibility
 
@@ -126,6 +152,45 @@ native Gemini-powered thread. See the official
 
 An offline test, package install, or local run does not establish cloud/web
 support. Report unavailable surfaces as unverified or blocked, never passed.
+
+## ChatGPT without shell access
+
+The supported connection is an MCP server reached through public HTTPS or a
+private Secure MCP Tunnel. A local skill alone cannot provide this connection.
+ChatGPT custom MCP supports Streamable HTTP and SSE; connection authentication
+can use OAuth, no authentication, or mixed access. See the official
+[connection and testing guide](https://developers.openai.com/plugins/deploy/connect-chatgpt).
+
+A private tunnel can forward to a local stdio bridge without opening inbound
+ports. Setup requires a tunnel ID, a runtime key with Tunnels Read and Use,
+the appropriate Platform organization and ChatGPT workspace association, and
+a running client with outbound HTTPS access. Creating the tunnel requires
+Read and Manage. The tunnel's documented request deadline is 120 seconds, so
+long delegations should use bounded `submit`, `status`, and `cancel` calls.
+Use fixed operator-configured workspace, executable, and authentication-profile
+paths; never accept those paths from remote tool arguments. Jobs and retained
+results need limits, expiry, cancellation, and access control. See
+[Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels).
+
+The stdio transport shares one child per channel without independent MCP
+session isolation. Limit the initial bridge to one trusted operator's private
+connection. Run only one active tunnel client per tunnel ID, including during
+upgrades. Child restart loses in-memory jobs; report those jobs as unknown and
+never replay provider calls automatically. See the client's
+[stdio deployment limits](https://github.com/openai/tunnel-client/blob/master/docs/configuration.md#stdio-deployment-limits).
+
+The bridge need not invoke an OpenAI model API. The tunnel still requires a
+Platform runtime credential; the reviewed documentation does not establish a
+price or waive account requirements. Release
+[v0.0.21](https://github.com/openai/tunnel-client/releases/tag/v0.0.21)
+provides Linux, macOS, and Windows builds for AMD64 and ARM64. Verify the
+supported installation instructions and current release before deployment.
+
+This architecture is not evidence of a connected ChatGPT deployment. An actual
+ChatGPT tool call, authenticated provider result, and cancellation check remain
+required. MCP execution by itself also does not create a native Codex subagent
+thread. Public plugin submission requires a public HTTPS endpoint; private
+tunnels support private connections rather than public-directory distribution.
 
 ## Gemini invocation and reasoning
 

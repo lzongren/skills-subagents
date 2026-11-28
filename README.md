@@ -35,6 +35,40 @@ Cloud runs need their own runtime, network access, and authentication. ChatGPT w
 without shell access needs a separate authenticated remote service; this package
 does not publish a command-execution endpoint or transfer local credentials.
 
+### Linux and WSL authentication
+
+Antigravity's Linux fallback stores login state inside its profile. Use a dedicated
+private profile and log in directly to it; do not copy another machine's tokens:
+
+```sh
+umask 077
+mkdir -p "$HOME/.local/share/skills-subagents/antigravity-profile/state"
+chmod 700 "$HOME/.local/share/skills-subagents/antigravity-profile"
+AGY_CLI_DISABLE_AUTO_UPDATE=true agy acp \
+  --gemini-dir "$HOME/.local/share/skills-subagents/antigravity-profile" \
+  --app-data-dir state --login
+```
+
+Create a user-owned `~/.config/skills-subagents/config.json` with mode `0600`:
+
+```json
+{
+  "schemaVersion": 1,
+  "antigravity": {
+    "profileDir": "/absolute/private/antigravity-profile",
+    "executable": "/absolute/path/to/agy"
+  }
+}
+```
+
+Use actual absolute paths; JSON does not expand `~` or environment variables.
+`executable` is optional when `agy` is on PATH. Explicit request fields take
+precedence; `SKILLS_SUBAGENTS_CONFIG` can select another absolute local config file.
+The adapter checks the profile for unsafe customizations and policies. It never
+reads or copies authentication tokens. Antigravity retains its own profile state
+and history; per-run temporary logs are cleaned. On macOS, the default temporary
+profile can reuse the OS keychain, so this persistent-profile option is not required.
+
 ## Install
 
 Clone this repository to a durable directory, then run:
@@ -142,6 +176,8 @@ CI runs the offline and package checks on Linux/macOS with Node 22 and 24.
 Independent AI systems reviewers check the implementation and benchmark and send
 findings back to the implementer. Keep raw per-host evidence private; publish only
 sanitized, reproducible findings. See [security boundaries](SECURITY.md).
+The [validation record](docs/validation.md) describes live results, reviewer-driven
+fixes, client execution checks, and remaining evidence gaps.
 
 ## Private deployment configuration
 

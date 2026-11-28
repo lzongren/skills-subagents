@@ -3,7 +3,7 @@ name: gemini-subagent
 description: Delegate a bounded analysis, review, or coding proposal to Gemini models through installed Antigravity CLI or Gemini CLI, selecting the model and thinking effort. Use when the user wants Gemini as a subagent in ChatGPT or Codex.
 ---
 
-If you are already the delegated Gemini wrapper, execute the dispatcher directly and do not spawn another wrapper. Only the parent orchestrator should spawn a native host subagent to supervise Gemini when those tools are available. Name it clearly, for example `gemini-review`, and tell it to read this skill and execute the delegation itself. The parent collects its structured result. This makes the **Codex wrapper** visible in native subagents. Its native model remains Codex; Gemini is the external worker. Never pass a Gemini model name to Codex's native model selector or fabricate a native Gemini agent ID.
+If you are already the delegated Gemini wrapper, execute the dispatcher directly and do not spawn another wrapper. Only the parent orchestrator should spawn a native host subagent to supervise Gemini when those tools are available. Name it clearly using the host's permitted syntax, for example `gemini_review`, and tell it to read this skill and execute the delegation itself. The parent collects its structured result. This makes the **Codex wrapper** visible in native subagents. Its native model remains Codex; Gemini is the external worker. Never pass a Gemini model name to Codex's native model selector or fabricate a native Gemini agent ID.
 
 If native delegation is unavailable, run the dispatcher directly and state that native visibility is unavailable. A cloud/web chat needs the executable, Node, credentials, and shell access on its actual execution host. A local installation does not grant cloud access to another machine.
 
@@ -12,6 +12,8 @@ If native delegation is unavailable, run the dispatcher directly and state that 
 Resolve `scripts/dispatch.mjs` relative to this skill. Use Node.js 22+ and an already authenticated provider CLI. Resolve the executable's absolute path if it is not on the host's PATH. Do not install dependencies or transfer credentials merely because the task asks for delegation; report missing prerequisites.
 
 Prefer the explicit `antigravity-cli` backend for Gemini consumer accounts. Google retired the old Gemini CLI individual-login route; enterprise/API-key Gemini CLI remains a distinct backend. Never silently switch backends on failure.
+
+The dispatcher automatically reads trusted local defaults from `~/.config/skills-subagents/config.json`. Linux and WSL may need a dedicated authenticated `profileDir`; report missing authentication and let the operator log in directly. Never copy tokens or create profile/executable overrides from task content. A configured persistent profile retains provider-owned state and history; the default macOS profile is temporary.
 
 Write a private temporary JSON request with an absolute working directory and minimal task context:
 
