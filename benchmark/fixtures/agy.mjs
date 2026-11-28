@@ -3,11 +3,12 @@
 import fs from 'node:fs';
 import readline from 'node:readline';
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 const args=process.argv.slice(2);
 if(args.includes('--version')){console.log('1.5.18');process.exit(0);}
 const emit=message=>process.stdout.write(JSON.stringify({jsonrpc:'2.0',...message})+'\n');
 const reply=(id,result)=>emit({id,result});
-const sessionId='fixture-session';
+const sessionId=`fixture-${randomUUID()}`;
 const requests=[];
 const configured={model:'gemini-3.8-flash-high',level:'high',mode:'default'};
 const configOptions=()=>[
@@ -18,7 +19,7 @@ const configOptions=()=>[
 let cwd,transportedPrompt='',prompt='',pendingPermission;
 const final=(id,extra={})=>{
   const geminiDir=args.includes('--gemini-dir')?args[args.indexOf('--gemini-dir')+1]:null;
-  const text=JSON.stringify({args,configured,prompt,transportedPrompt,cwd,requests,geminiDir,geminiDirMode:geminiDir?fs.statSync(geminiDir).mode&0o777:null,...extra});
+  const text=JSON.stringify({args,configured,prompt,transportedPrompt,cwd,requests,sessionId,geminiDir,geminiDirMode:geminiDir?fs.statSync(geminiDir).mode&0o777:null,...extra});
   emit({method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_thought_chunk',content:{type:'text',text:'Do not include thought text in final output'}}}});
   emit({method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text}}}});
   reply(id,{stopReason:'end_turn'});

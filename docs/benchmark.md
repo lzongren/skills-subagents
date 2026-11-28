@@ -191,6 +191,36 @@ as Antigravity success. Protocol sources:
 [ACP session setup](https://agentclientprotocol.com/protocol/v1/session-setup),
 [ACP prompt turn](https://agentclientprotocol.com/protocol/v1/prompt-turn).
 
+### Persistent private authentication profiles
+
+The profile-portability extension is benchmarked separately before implementation
+with `node benchmark/profile-offline.mjs`. AGY requests may explicitly provide
+`profileDir`, an absolute path passed as the Antigravity Gemini-data root; its
+`state/` contains vendor-owned authentication and application data. The adapter
+never reads or copies credential contents. A profile must be a real directory,
+owned by the effective user, mode `0700`, with no symlink substitution. Unsafe
+hooks, MCP/plugin entrypoints, permission grants, or custom provider routes are
+rejected before startup. Persistent data remains after success/failure; per-run
+temporary logs are still removed. Concurrent requests have distinct session and
+run identities even when using the same authenticated profile.
+
+Optional machine-local configuration at
+`~/.config/skills-subagents/config.json` has schema
+`{"schemaVersion":1,"antigravity":{"profileDir":"/absolute/private/profile","executable":"/absolute/agy"}}`.
+Both Antigravity fields are optional; explicit request values take precedence
+individually. `SKILLS_SUBAGENTS_CONFIG` selects an absolute local configuration
+path for controlled deployment/testing. Configuration must be a private,
+user-owned regular file, not a symlink; unknown schema/fields are rejected.
+The file and profile paths remain local and are never committed. The default
+without a selected persistent profile retains ephemeral macOS behavior. Gemini
+CLI does not accept the AGY-specific request field.
+
+The offline suite uses only an opaque synthetic auth canary and a fake executable.
+It verifies data preservation, cleanup, selection precedence, concurrency, and
+negative path/permission cases. This is not proof that a real host is logged in;
+each Linux/VPS deployment still requires an actual provider dispatch using that
+host's established authentication.
+
 Each live trial also retains its result, parsed answer, expected answer and parse
 diagnostic in an ignored private artifact directory (mode `0700`; files `0600`).
 Report rows link these details so reviewers can distinguish a bad answer from a
