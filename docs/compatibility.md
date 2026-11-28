@@ -5,6 +5,22 @@ These are inspected versions, not a claim that every later version is compatible
 The initial adapter accepts Gemini CLI 0.56.x and rejects other release lines
 until their configuration and event behavior have been validated.
 
+## Codex Linux sandbox prerequisites
+
+Codex's Linux sandbox requires a working bubblewrap installation and any matching
+host security profile. On Ubuntu with AppArmor user-namespace restrictions, a
+missing distribution `bubblewrap` package can leave the bundled helper unable
+to start commands even though provider authentication works. Use the supported
+distribution package and its narrow AppArmor profile; keep the host restrictions
+enabled. See the official [sandbox prerequisites](https://learn.chatgpt.com/docs/sandboxing#prerequisites).
+
+A validated repair restored workspace writes while still denying sibling-file
+writes, protected `.git` writes, and access to a positively tested host loopback
+listener under a network-disabled workspace profile. Check these boundaries
+before retrying delegation. The deprecated legacy Landlock option is not an
+equivalent fallback for filesystem-restricted execution in the inspected Codex
+version. See [permission enforcement](https://learn.chatgpt.com/docs/permissions#how-enforcement-works).
+
 ## Gemini CLI account availability
 
 Google announced that Gemini CLI stopped serving free individual, Google AI

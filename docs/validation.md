@@ -97,6 +97,21 @@ bug and validated the proposed fix for normal, empty and cancelling inputs.
 An earlier ephemeral CLI session could not start its native child because the
 host could not load that child's thread context; no provider dispatch occurred.
 
+A fresh WSL Codex CLI 0.166.0 session subsequently discovered installed plugin
+0.3.0 and completed one medium-effort Gemini review through one native wrapper.
+Independent review checked the raw parent/child session records, the single
+installed-dispatcher invocation, unchanged source hashes, and all seven proposed
+regression cases. This is execution evidence, not a desktop-panel screenshot or
+provider-attested model usage.
+
+A separate Linux Codex CLI 0.164.0 session passed after the distribution
+bubblewrap dependency was installed and the sandbox boundary checks passed.
+Independent review verified one native wrapper, one executed installed-dispatcher
+invocation, byte-for-byte runtime parity with the reviewed source, and all five
+proposed regression cases. A preliminary shell submission was rejected before
+execution; it did not contact Gemini. The fixture source still matched its
+original seed.
+
 Plugin installation and provider authentication are separate gates. Remote login,
 CPU compatibility, hosted ChatGPT connection and per-host execution must each be
 verified before calling a deployment complete. A successful local benchmark does
