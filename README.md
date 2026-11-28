@@ -32,8 +32,9 @@ cannot register an arbitrary external process as a native agent. See
 - Existing host permissions. Gemini's plan mode is not an OS sandbox.
 
 Cloud runs need their own runtime, network access, and authentication. ChatGPT web
-without shell access needs a separate authenticated remote service; this package
-does not publish a command-execution endpoint or transfer local credentials.
+without shell access uses the optional [private MCP bridge](https://github.com/lzongren/skills-subagents/tree/main/bridge) and
+a separately configured ChatGPT connection. The bridge is a separate package;
+the local skill does not publish a network endpoint or transfer credentials.
 
 ### Linux and WSL authentication
 
@@ -64,6 +65,8 @@ Create a user-owned `~/.config/skills-subagents/config.json` with mode `0600`:
 Use actual absolute paths; JSON does not expand `~` or environment variables.
 `executable` is optional when `agy` is on PATH. Explicit request fields take
 precedence; `SKILLS_SUBAGENTS_CONFIG` can select another absolute local config file.
+Profile ancestor directories must also prevent other users from replacing the
+profile; group/public-writable ancestors fail the preflight check.
 The adapter checks the profile for unsafe customizations and policies. It never
 reads or copies authentication tokens. Antigravity retains its own profile state
 and history; per-run temporary logs are cleaned. On macOS, the default temporary

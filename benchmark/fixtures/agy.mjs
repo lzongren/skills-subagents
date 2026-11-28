@@ -76,6 +76,10 @@ for await(const line of readline.createInterface({input:process.stdin})){
       const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});
       const file=prompt.match(/PID_FILE=(\S+)/)?.[1];if(file)fs.writeFileSync(file,JSON.stringify({parent:process.pid,child:child.pid}));
     }else if(mode==='flood')setInterval(()=>emit({method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'x'.repeat(32768)}}}}),1);
+    else if(mode==='unicode'){
+      emit({method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'漢🙂é'.repeat(20000)}}}});
+      reply(request.id,{stopReason:'end_turn'});
+    }
     else if(mode==='malformed'){process.stdout.write('{"jsonrpc":invalid}\n');final(request.id);}
     else if(mode==='truncated'){process.exit(0);}
     else if(mode==='error')emit({id:request.id,error:{code:-32603,message:'Synthetic provider failure'}});

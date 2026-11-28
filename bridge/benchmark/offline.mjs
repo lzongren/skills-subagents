@@ -17,7 +17,7 @@ class Client{
   constructor(config){
     this.next=0;this.pending=new Map();this.stderr='';this.protocolError=null;this.exited=false;
     this.child=spawn(process.execPath,[server,'--config',config],{cwd:root,env:{...process.env,BRIDGE_SECRET_CANARY:'synthetic-do-not-inherit'},stdio:['pipe','pipe','pipe']});
-    clients.push(this);let buffer='';
+    clients.push(this);let buffer='';this.child.stdout.setEncoding('utf8');
     this.child.stdout.on('data',chunk=>{buffer+=chunk;while(buffer.includes('\n')){const cut=buffer.indexOf('\n'),line=buffer.slice(0,cut);buffer=buffer.slice(cut+1);try{const message=JSON.parse(line);assert.equal(message.jsonrpc,'2.0');const p=this.pending.get(message.id);if(p){this.pending.delete(message.id);clearTimeout(p.timer);message.error?p.reject(Error(JSON.stringify(message.error))):p.resolve(message.result);}}catch(error){this.protocolError=error;}}});
     this.child.stderr.on('data',chunk=>{this.stderr=(this.stderr+chunk).slice(-8192);});
     this.child.stdin.on('error',()=>{});
@@ -41,10 +41,10 @@ async function submit(c,e,key,extra=''){return c.call('subagent_submit',{idempot
 async function status(c,id){return c.call('subagent_status',{jobId:id});}
 async function complete(c,id){return until(async()=>{const j=await status(c,id);return terminal.has(j.status)?j:false;});}
 async function rejects(fn){await assert.rejects(fn);}
-async function startupReject(e){assert.ok(fs.existsSync(server),'Production server missing; cannot count negative checks as passed');const c=new Client(e.config);await rejects(()=>c.init());await c.stop();assert.notEqual(c.code,0);assert.ok(c.stderr.trim(),'Startup failure needs safe diagnostic');}
+async function startupReject(e){assert.ok(fs.existsSync(server),'Production server missing; cannot count negative checks as passed');const lock=path.join(e.state,'server.lock'),hadLock=fs.existsSync(lock);const c=new Client(e.config);await rejects(()=>c.init());await c.stop();assert.notEqual(c.code,0);assert.ok(c.stderr.trim(),'Startup failure needs safe diagnostic');if(!hadLock)assert.ok(!fs.existsSync(lock),'Failed startup must release its own lock so later rejection tests remain independent');}
 async function test(name,fn){let e;try{e=setup();assert.ok(fs.existsSync(server),'Missing bridge/server.mjs (expected before implementation)');await fn(e);results.push({name,passed:true});console.log(`PASS ${name}`);}catch(error){results.push({name,passed:false,error:error.message});console.log(`FAIL ${name}: ${error.message.slice(0,220)}`);}finally{for(const c of clients)await c.stop().catch(()=>{});clients=[];if(e)fs.rmSync(e.dir,{recursive:true,force:true});}}
 await test('MCP discovery, exact model/effort/workspace, durable generation boundary',async e=>{
- const c=await new Client(e.config).init();const list=await c.rpc('tools/list',{});assert.deepEqual(list.tools.map(t=>t.name).sort(),['subagent_cancel','subagent_status','subagent_submit']);
+ const c=await new Client(e.config).init();const list=await c.rpc('tools/list',{});assert.deepEqual(list.tools.map(t=>t.name).sort(),['subagent_cancel','subagent_status','subagent_submit']);assert.equal(list.tools.find(t=>t.name==='subagent_submit').annotations?.idempotentHint,false,'Finite-retention deduplication is not indefinite MCP retry safety');
  const j=await submit(c,e,'normal');const done=await complete(c,j.jobId);assert.equal(done.status,'succeeded');assert.equal(done.result.backend,'antigravity-cli');assert.deepEqual(done.result.requested,{model:'gemini-3.8-flash-medium',reasoning:{level:'medium'}});
  const out=JSON.parse(done.result.output);assert.equal(fs.realpathSync(out.cwd),fs.realpathSync(e.workspace));assert.equal(out.configured.level,'medium');assert.equal(out.configured.model,'gemini-3.8-flash-medium');
  assert.equal(e.launches().length,1);assert.equal(e.launches()[0].durable,true);assert.equal(e.launches()[0].secretInherited,false);assert.equal(fs.statSync(path.join(e.state,'jobs.json')).mode&0o777,0o600);
@@ -56,7 +56,7 @@ await test('Strict remote schema, path override rejection and bounded inputs',as
  await rejects(()=>status(c,'../../outside'));assert.equal(e.launches().length,0);
 });
 await test('Canonical idempotency and conflicting key reuse never dispatch twice',async e=>{
- const c=await new Client(e.config).init(),j=await submit(c,e,'same');await complete(c,j.jobId);
+ const c=await new Client(e.config).init();const submissions=await Promise.all(Array.from({length:5},()=>submit(c,e,'same')));const j=submissions[0];assert.ok(submissions.every(other=>other.jobId===j.jobId),'Concurrent equal keys share one job');const journal=JSON.parse(fs.readFileSync(path.join(e.state,'jobs.json'),'utf8'));assert.equal(journal.jobs.filter(job=>job.idempotencyKey==='same').length,1,'Acknowledged shared job is already durable');await complete(c,j.jobId);
  const task=e.task('same');const repeat=await c.call('subagent_submit',{task:{reasoning:task.reasoning,model:task.model,prompt:task.prompt},idempotencyKey:'same'});assert.equal(repeat.jobId,j.jobId);
  await rejects(()=>c.call('subagent_submit',{idempotencyKey:'same',task:{...task,prompt:'changed'}}));assert.equal(e.launches().length,1);
 });
@@ -68,6 +68,9 @@ await test('Concurrency, queue capacity, queued cancellation and owned process c
 });
 await test('Output budget failure is bounded and never retried',async e=>{
  const c=await new Client(e.config).init(),j=await submit(c,e,'flood','BENCH_MODE=flood'),done=await complete(c,j.jobId);assert.equal(done.status,'failed');assert.ok(Buffer.byteLength(done.result.output??'')<=e.settings.maxOutputBytes);assert.equal(e.launches().length,1);
+});
+await test('Large Unicode provider output survives IPC byte boundaries exactly',async e=>{
+ e.settings.maxOutputBytes=262144;e.write();const c=await new Client(e.config).init(),j=await submit(c,e,'unicode','BENCH_MODE=unicode'),done=await complete(c,j.jobId);assert.equal(done.status,'succeeded');assert.equal(done.result.output,'漢🙂é'.repeat(20000));assert.equal(e.launches().length,1);
 });
 await test('Crash recovery, exclusive lock, interruption metadata and no replay',async e=>{
  const c=await new Client(e.config).init(),pidfile=path.join(e.dir,'crash-pids.json');const j=await submit(c,e,'crash','BENCH_MODE=hang PID_FILE='+pidfile);await until(()=>fs.existsSync(pidfile));const p=JSON.parse(fs.readFileSync(pidfile));
@@ -88,8 +91,24 @@ await test('Retention preserves running jobs and idempotency at capacity',async 
 await test('Corrupt and symlink durable journals fail closed',async e=>{
  const journal=path.join(e.state,'jobs.json');fs.writeFileSync(journal,'{broken',{mode:0o600});await startupReject(e);fs.unlinkSync(journal);const target=path.join(e.dir,'target.json');fs.writeFileSync(target,'{"schemaVersion":1,"jobs":[]}',{mode:0o600});fs.symlinkSync(target,journal);await startupReject(e);assert.equal(fs.readFileSync(target,'utf8'),'{"schemaVersion":1,"jobs":[]}');assert.equal(e.launches().length,0);
 });
+for(const [label,mutation] of [
+ ['numeric idempotency key',{idempotencyKey:123}],
+ ['nonboolean cancellation flag',{cancellationRequested:'false'}],
+ ['unknown termination evidence',{executionTermination:'definitely-clean'}],
+])await test(`Persisted metadata rejects ${label}`,async e=>{
+ const now=Date.now(),job={jobId:'12345678-1234-4234-8234-123456789abc',idempotencyKey:'stored-key',requestHash:'a'.repeat(64),status:'cancelled',createdAt:now-1000,finishedAt:now-500,expiresAt:now+60000,executionTermination:'not-started',...mutation};
+ fs.writeFileSync(path.join(e.state,'jobs.json'),JSON.stringify({schemaVersion:1,jobs:[job]}),{mode:0o600});await startupReject(e);assert.equal(e.launches().length,0);
+});
+await test('Encoded retained-state capacity cannot exceed the private journal budget',async e=>{
+ e.settings.maxJobs=100;e.settings.maxOutputBytes=262144;e.write();await startupReject(e);assert.equal(e.launches().length,0);
+});
+await test('Filesystem root workspace cannot bypass private-path separation',async e=>{
+ e.settings.workspaceRoot=path.parse(e.workspace).root;e.write();await startupReject(e);assert.equal(e.launches().length,0);
+});
 await test('Private configuration/state and fixed backend/path separation',async e=>{
  fs.chmodSync(e.config,0o644);await startupReject(e);fs.chmodSync(e.config,0o600);
+ const realConfig=e.config+'-real';fs.renameSync(e.config,realConfig);fs.symlinkSync(realConfig,e.config);await startupReject(e);fs.unlinkSync(e.config);fs.renameSync(realConfig,e.config);
+ const originalConfig=e.config;e.config=path.join(e.workspace,'config.json');fs.copyFileSync(originalConfig,e.config);fs.chmodSync(e.config,0o600);await startupReject(e);fs.unlinkSync(e.config);e.config=originalConfig;
  fs.chmodSync(e.state,0o777);await startupReject(e);fs.chmodSync(e.state,0o700);
  e.settings.backend='gemini-cli';e.write();await startupReject(e);e.settings.backend='antigravity-cli';
  e.settings.stateDir=e.workspace;e.write();await startupReject(e);e.settings.stateDir=e.state;

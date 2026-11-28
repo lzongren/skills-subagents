@@ -59,6 +59,28 @@ The persistent-profile extension passed 32 independent offline checks. Two live
 calls reused one dedicated profile successfully, including vendor-generated
 configuration from the first call. The adapter retained provider-owned state and
 cleaned each run's temporary logs without reading or copying token contents.
+Two concurrent live calls against that same profile also returned their distinct
+expected answers with no denied operations.
+
+## Optional MCP bridge
+
+The bridge's failing 0/10 acceptance baseline was committed in `a2970c5` before
+server implementation. Independent review expanded the gate to 16 scenarios,
+all passing. Review caught and fixed UTF-8 stream corruption, malformed journal
+metadata acceptance, root-path containment, and excessive encoded journal capacity.
+The final state cap accounts for JSON escaping; strict schemas and an exclusive
+writer lock protect the durable job journal.
+
+A live local MCP client completed a Gemini task through the bridge and verified
+that repeating its request key reused the same job and provider result. It then
+cancelled a second job after observing its Antigravity ACP process and verified
+that process exited. This validates local MCP dispatch and cancellation; generation
+had not been independently observed before cancellation. It does not establish an
+actual ChatGPT connection or tunnel deployment.
+
+The optional bridge pins the official MCP SDK and Zod dependencies. The dependency
+audit reported no known vulnerabilities at validation time; that is not a claim
+that dependencies are free of undiscovered defects.
 
 ## Client and platform evidence
 

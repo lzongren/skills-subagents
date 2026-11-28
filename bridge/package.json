@@ -1,0 +1,10 @@
+{
+  "name": "skills-subagents-mcp-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": { "test": "node benchmark/offline.mjs", "start": "node server.mjs" },
+  "dependencies": { "@modelcontextprotocol/server": "2.4.0", "zod": "4.6.7" },
+  "license": "MIT"
+}

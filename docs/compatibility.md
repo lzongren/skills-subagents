@@ -68,6 +68,14 @@ can finish with `stopReason: "end_turn"` and no answer text: do not report that
 as a successful answer. See the provider's
 [permission rules](https://antigravity.google/docs/permissions/).
 
+Two further live checks on the pinned macOS CLI requested a synthetic file
+outside the workspace, first by absolute path and then through an in-workspace
+symlink. Both triggered a read permission request, which the adapter denied;
+neither disclosed the synthetic contents. These observations establish those
+provider checks, not an operating-system sandbox or exhaustive tool containment.
+A separate outside-directory search request was declined by the model without
+a tool callback; that refusal is not enforcement evidence.
+
 Plan mode also adds a planning workflow; it is not itself a read-only security
 boundary. A generic delegation instruction should request direct answers,
 inline reasoning, and native read/search tools only when needed, without
@@ -124,8 +132,10 @@ temporary files are removed. The result marks this with
 profile remains temporary. Local defaults may name the profile and executable
 in a private mode-`0600` `~/.config/skills-subagents/config.json`; this is
 machine configuration and must remain outside Git. Repeated macOS provider
-tasks establish reuse on that tested host; a Linux lookup trace or an offline
-fixture does not establish authenticated Linux/WSL operation.
+tasks establish reuse on that tested host; two simultaneous tasks also completed
+against one profile with distinct run IDs. That observation does not establish
+Linux file-token refresh safety or arbitrary concurrency. A Linux lookup trace
+or an offline fixture does not establish authenticated Linux/WSL operation.
 
 ## Native subagent visibility
 
@@ -175,9 +185,32 @@ results need limits, expiry, cancellation, and access control. See
 The stdio transport shares one child per channel without independent MCP
 session isolation. Limit the initial bridge to one trusted operator's private
 connection. Run only one active tunnel client per tunnel ID, including during
-upgrades. Child restart loses in-memory jobs; report those jobs as unknown and
-never replay provider calls automatically. See the client's
+upgrades. Use a durable job record before acknowledging or launching work;
+after restart, mark unfinished jobs interrupted and never replay provider calls
+automatically. A job ID is not authentication. See the client's
 [stdio deployment limits](https://github.com/openai/tunnel-client/blob/master/docs/configuration.md#stdio-deployment-limits).
+
+The optional bridge keeps its operator configuration, provider profile, and job
+state outside the delegated workspace. Its private journal retains model results
+and request hashes, while original task prompts remain in memory; model results
+may themselves repeat input text. Retention ends duplicate-submission protection.
+Within that period, the same key and task return the original job, including
+after restart, and conflicting content fails. The encoded journal is capped at
+64 MiB, with a default capacity of 32 retained jobs. Durable storage failure
+prevents new work from launching.
+
+Cancellation reports its observed lifecycle evidence. The worker aborts provider
+work when its bridge IPC connection disappears; crash recovery still marks
+unfinished jobs interrupted with termination unverified. It never replays those
+jobs or signals saved PIDs. A stale process lock requires explicit operator
+recovery after checking that previous work has stopped. Sixteen independent
+offline bridge checks passed; this establishes local implementation behavior,
+not a deployed ChatGPT connection.
+An independently launched tunnel server does not inherit a Codex task's sandbox.
+Fixed workspace paths alone do not enforce filesystem confinement. A deployment
+accepting untrusted remote tasks must supply a reviewed host sandbox or an
+isolated execution account and workspace; the native permission observations
+above do not replace that boundary.
 
 The bridge need not invoke an OpenAI model API. The tunnel still requires a
 Platform runtime credential; the reviewed documentation does not establish a

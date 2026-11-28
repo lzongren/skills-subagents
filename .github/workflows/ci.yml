@@ -24,6 +24,8 @@ jobs:
       - run: npm run test:harness
       - run: node benchmark/test-grader.mjs
       - run: node benchmark/profile-offline.mjs
+      - run: npm --prefix bridge ci --ignore-scripts
+      - run: node bridge/benchmark/offline.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
@@ -32,3 +34,4 @@ jobs:
             artifacts/benchmark/offline.json
             artifacts/benchmark/agy-offline.json
             artifacts/benchmark/profile-offline.json
+            artifacts/benchmark/bridge-offline.json
