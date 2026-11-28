@@ -99,6 +99,67 @@ smoke-only and cannot pass the acceptance gate. Reports go to ignored
 `benchmark/tasks.json`; grading accepts a JSON object or a single JSON code fence,
 rejects extra fields, and never executes model-produced code.
 
+Task bank v2 adds actual workspace-file retrieval: the runner seeds a synthetic
+ledger in its temporary directory and Gemini must read it to answer. The original
+four tasks and graders are unchanged. The v1 task-bank SHA-256 was
+`e4ca669049339eb92027f7924d6311eac9782b7a909580e4bb554cc360f2ef66`.
+This reviewer-driven addition verifies tool access rather than only inline prompt
+reasoning. Full v2 acceptance is five tasks times three trials (15 calls).
+The ledger nonce is derived from the report's random run ID, trial, and task ID
+using SHA-256 (first 24 hex characters). It is absent from the task prompt, so a
+correct nonce requires obtaining that run's fixture data. This derivation also
+makes the synthetic fixture reproducible from the report.
+
+Live execution is sequential. An infrastructure/dispatch failure stops the matrix
+immediately; answer-grading failures still run the remaining tasks. SIGINT/SIGTERM
+cancels the active dispatcher, bounded forced termination cleans its captured
+descendant processes, and partial evidence is saved after each task and on exit.
+The report marks cancellation, blockage, and smoke-only runs separately from a
+passing full benchmark. It never substitutes a fixture executable for live Gemini.
+
+## Antigravity backend contract
+
+Antigravity CLI is a separately named backend, never a fallback impersonating
+Gemini CLI. Requests may specify `backend: "antigravity-cli"`; omitted backend
+continues to mean `gemini-cli`. The same result envelope reports the actual
+backend. Initial supported exact model IDs are `gemini-3.8-flash-low`,
+`gemini-3.8-flash-medium`, and `gemini-3.8-flash-high`. An explicit reasoning level
+must match the model suffix. Budget requests, mismatched level/model selections,
+unsupported model IDs, and unknown backends fail before dispatch. The initial
+CLI compatibility target is Antigravity 1.5.18.
+
+`benchmark/agy-offline.mjs` is an independent offline backend gate. Its fake CLI
+follows Antigravity 1.5.18's ACP v1 JSON-RPC protocol, not Gemini CLI stream events.
+Initialize, create a session with no MCP servers, select the exact model, set
+`thought_level`, acknowledge plan mode, then prompt. Client execution permission
+requests and terminal callbacks are refused. Read-only requests that require a
+new permission can fail; no automatic broad grant is inferred.
+Antigravity configuration/model echoes are recorded as configuration evidence;
+they cannot be promoted to provider attestation or Gemini CLI usage evidence.
+Any reported model mismatch fails. The absence of a provider model attestation
+must remain visible in the result and live report even when task execution passes.
+
+The backend uses `acp --include-default-customizations=false --process-per-session
+--sandbox --disable-telemetry`, a private `--gemini-dir` and relative
+`--app-data-dir`, and preserves the host's authentication without copying
+credentials. Harmless upstream cache/settings normalization is distinct from
+permission changes; permission values must be preserved or restricted. Unsupported
+safety isolation fails closed. No `--dangerously-skip-permissions`, remote-agent routing,
+remote-control startup, resumed conversations, or silent model fallback is allowed.
+Process cancellation, bounded output, literal prompt handling, unchanged shared
+settings, and installation evidence remain mandatory independent acceptance gates.
+
+```sh
+node benchmark/agy-offline.mjs
+node benchmark/live.mjs --backend antigravity-cli --model gemini-3.8-flash-medium --level medium --trials 3
+```
+
+Each live report includes the backend and also writes a backend-specific ignored
+report. No failed Gemini run is relabeled as Antigravity success. Protocol sources:
+[Antigravity ACP](https://antigravity.google/docs/cli/acp/),
+[ACP session setup](https://agentclientprotocol.com/protocol/v1/session-setup),
+[ACP prompt turn](https://agentclientprotocol.com/protocol/v1/prompt-turn).
+
 ## Installation and client visibility gate
 
 Every intended machine gets its own row with host alias, OS, Node version, Gemini

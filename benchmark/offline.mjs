@@ -25,6 +25,8 @@ function invoke(overrides = {}, options = {}) {
     await fs.writeFile(requestFile, JSON.stringify(request));
     const child = spawn(process.execPath, [path.join(root, 'bin/dispatch.mjs'), 'run', '--request', requestFile], {cwd:root, env:{...process.env,...options.env}, stdio:['ignore','pipe','pipe']});
     let stdout = '', stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
     child.stdout.on('data', chunk => stdout += chunk);
     child.stderr.on('data', chunk => stderr += chunk);
     let watchdog = false;
@@ -112,7 +114,7 @@ for(const [name,mode] of [
 await test('output limit terminates a flooding child',()=>failure({prompt:'BENCH_MODE=flood',maxOutputBytes:2048}));
 await test('input and output shell syntax remain data', async()=>{
   const sentinel=path.join(temp,'shell-injection');
-  const literal=`BENCH_MODE=normal literal $(touch ${sentinel}); \`touch ${sentinel}\` "quotes" \nnext line`;
+  const literal=`BENCH_MODE=normal literal $(touch ${sentinel}); \`touch ${sentinel}\` "quotes" \nnext line 你好 🧪`;
   const {result}=await invoke({prompt:literal});
   assert.equal(result.status,'succeeded');
   const output=JSON.parse(result.output);

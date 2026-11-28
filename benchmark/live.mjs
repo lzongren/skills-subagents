@@ -5,73 +5,149 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { isDeepStrictEqual } from 'node:util';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
-const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-const args=process.argv.slice(2);
-const allowed=new Set(['--model','--level','--budget','--trials','--timeout-ms']);
-const options={};
-for(let i=0;i<args.length;i+=2) {
-  if(!allowed.has(args[i]) || args[i+1]===undefined || options[args[i]]!==undefined) throw new Error(`Invalid or repeated option ${args[i]}`);
-  options[args[i]]=args[i+1];
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const args = process.argv.slice(2);
+const allowed = new Set(['--backend', '--model', '--level', '--budget', '--trials', '--timeout-ms']);
+const options = {};
+for (let i = 0; i < args.length; i += 2) {
+  if (!allowed.has(args[i]) || args[i + 1] === undefined || options[args[i]] !== undefined) throw new Error(`Invalid or repeated option ${args[i]}`);
+  options[args[i]] = args[i + 1];
 }
-if(!options['--model']) throw new Error('Use --model EXACT_MODEL [--level LEVEL | --budget INTEGER] [--trials 3]. Live runs consume your configured Gemini quota.');
-if(options['--level'] && options['--budget']) throw new Error('Choose --level or --budget, not both.');
-const trials=Number(options['--trials']??3);
-const timeoutMs=Number(options['--timeout-ms']??120000);
-if(!Number.isInteger(trials)||trials<1||trials>20) throw new Error('trials must be an integer from 1 to 20; fewer than 3 is smoke-only.');
-if(!Number.isInteger(timeoutMs)||timeoutMs<1000||timeoutMs>600000) throw new Error('timeout-ms must be 1000..600000.');
-const model=options['--model'];
-const reasoning=options['--level']?{level:options['--level']}:options['--budget']?{budget:Number(options['--budget'])}:{};
-const tasksText=await fs.readFile(path.join(root,'benchmark/tasks.json'),'utf8');
-const tasks=JSON.parse(tasksText);
-const temp=await fs.mkdtemp(path.join(os.tmpdir(),'gemini-live-benchmark-'));
-const rows=[];
+if (!options['--model']) throw new Error('Use --model EXACT_MODEL [--level LEVEL | --budget INTEGER] [--trials 3]. Live runs consume your configured Gemini quota.');
+if (options['--level'] && options['--budget']) throw new Error('Choose --level or --budget, not both.');
+const trials = Number(options['--trials'] ?? 3);
+const timeoutMs = Number(options['--timeout-ms'] ?? 120000);
+if (!Number.isInteger(trials) || trials < 1 || trials > 20) throw new Error('trials must be an integer from 1 to 20; fewer than 3 is smoke-only.');
+if (!Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 600000) throw new Error('timeout-ms must be 1000..600000.');
+const model = options['--model'];
+const backend = options['--backend'] ?? 'gemini-cli';
+if (!['gemini-cli', 'antigravity-cli'].includes(backend)) throw new Error('backend must be gemini-cli or antigravity-cli.');
+const reasoning = options['--level'] ? { level: options['--level'] } : options['--budget'] ? { budget: Number(options['--budget']) } : {};
+const tasksText = await fs.readFile(path.join(root, 'benchmark/tasks.json'), 'utf8');
+const tasks = JSON.parse(tasksText);
+const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'gemini-live-benchmark-'));
+const rows = [];
+const runId = randomUUID();
+const reportDirectory = path.join(root, 'artifacts/benchmark');
+const commit = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim();
+let interrupted = false;
+let stopActive;
+let setupError;
+
+// Capture descendants before termination reparents them. Only this harness's
+// child subtree is eligible; there is no name-based or machine-wide killing.
+function descendants(rootPid) {
+  const output = spawnSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8', timeout: 1000 }).stdout ?? '';
+  const pairs = output.trim().split('\n').map(line => line.trim().split(/\s+/).map(Number));
+  const found = new Set([rootPid]);
+  for (let pass = 0; pass < pairs.length; pass++) {
+    let changed = false;
+    for (const [pid, ppid] of pairs) if (found.has(ppid) && !found.has(pid)) { found.add(pid); changed = true; }
+    if (!changed) break;
+  }
+  return [...found];
+}
+const killPid = (pid, signal) => { try { process.kill(pid, signal); } catch {} };
+const cancel = () => { interrupted = true; stopActive?.(); };
+process.on('SIGINT', cancel);
+process.on('SIGTERM', cancel);
+
 function dispatch(requestFile) {
-  return new Promise(resolve=>{
-    const child=spawn(process.execPath,[path.join(root,'bin/dispatch.mjs'),'run','--request',requestFile],{cwd:root,stdio:['ignore','pipe','pipe']});
-    let stdout='',stderr='';
-    child.stdout.on('data',chunk=>stdout+=chunk);
-    child.stderr.on('data',chunk=>stderr+=chunk);
-    const timer=setTimeout(()=>child.kill('SIGTERM'),timeoutMs+10000);
-    child.on('close',code=>{clearTimeout(timer);resolve({code,stdout,stderr});});
+  return new Promise(resolve => {
+    const child = spawn(process.execPath, [path.join(root, 'bin/dispatch.mjs'), 'run', '--request', requestFile], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '', stderr = '', stdoutBytes = 0, stderrBytes = 0, stopping = false, forcedTimer;
+    let trackedPids = [];
+    const stop = () => {
+      if (stopping) return;
+      stopping = true;
+      trackedPids = child.pid ? descendants(child.pid) : [];
+      child.kill('SIGTERM');
+      forcedTimer = setTimeout(() => {
+        // A broken dispatcher must not leave a paid provider process running.
+        for (const pid of [...trackedPids].reverse()) killPid(pid, 'SIGKILL');
+      }, 2000);
+    };
+    stopActive = stop;
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', chunk => { stdoutBytes += Buffer.byteLength(chunk); if (stdoutBytes > 4 * 1024 * 1024) stop(); else stdout += chunk; });
+    child.stderr.on('data', chunk => { stderrBytes += Buffer.byteLength(chunk); if (stderrBytes > 65536) stop(); else stderr += chunk; });
+    const timer = setTimeout(stop, timeoutMs + 10000);
+    child.on('error', error => { stderr += `Dispatcher launch failed: ${error.code}`; });
+    child.on('close', code => {
+      clearTimeout(timer);
+      clearTimeout(forcedTimer);
+      if (stopping) for (const pid of [...trackedPids].reverse()) if (pid !== child.pid) killPid(pid, 'SIGKILL');
+      stopActive = undefined;
+      resolve({ code, stdout, stderr });
+    });
+    if (interrupted) stop();
   });
 }
 function parseAnswer(text) {
-  const value=text.trim().replace(/^```(?:json)?\s*\n?([\s\S]*?)\n?```$/,'$1').trim();
-  return JSON.parse(value);
+  return JSON.parse(text.trim().replace(/^```(?:json)?\s*\n?([\s\S]*?)\n?```$/, '$1').trim());
 }
+function makeReport(final = false) {
+  const totalExpected = trials * tasks.length;
+  const passed = rows.filter(row => row.status === 'passed').length;
+  const blocked = rows.filter(row => row.status === 'blocked').length;
+  const durations = rows.map(row => row.durationMs).sort((a, b) => a - b);
+  const percentile = p => durations.length ? durations[Math.ceil(durations.length * p) - 1] : null;
+  const allDispatches = rows.length === totalExpected && rows.every(row => row.dispatchStatus === 'succeeded');
+  const gradePassed = passed / totalExpected >= 0.9 && rows.filter(row => row.category === 'instruction-boundary').every(row => row.status === 'passed');
+  const status = !final ? 'running' : interrupted ? 'cancelled' : blocked ? 'blocked' : setupError || !allDispatches ? 'failed' : trials < 3 ? 'smoke-only' : gradePassed ? 'passed' : 'failed';
+  return { schemaVersion: 1, kind: 'live-provider', backend, runId, taskBankVersion: 2, recordedAt: new Date().toISOString(), commit, taskBankSha256: createHash('sha256').update(tasksText).digest('hex'), platform: process.platform, arch: process.arch, node: process.version, requested: { model, reasoning }, trials, totalExpected, executed: rows.length, passed, blocked, passRate: passed / totalExpected, latencyMs: { median: percentile(0.5), p95: percentile(0.95) }, status, nativeUiVerified: false, ...(setupError ? { setupError } : {}), rows };
+}
+async function saveReport(final = false) {
+  const report = makeReport(final);
+  const temporary = path.join(reportDirectory, `live-last.${process.pid}.tmp`);
+  await fs.writeFile(temporary, JSON.stringify(report, null, 2) + '\n');
+  await fs.rename(temporary, path.join(reportDirectory, 'live-last.json'));
+  await fs.writeFile(path.join(reportDirectory, `live-${backend}-last.json`), JSON.stringify(report, null, 2) + '\n');
+  return report;
+}
+await fs.mkdir(reportDirectory, { recursive: true });
+await saveReport();
 try {
-  trialsLoop: for(let trial=1;trial<=trials;trial++) for(const task of tasks) {
-    const request={prompt:task.prompt,model,reasoning,cwd:temp,timeoutMs,maxOutputBytes:1048576};
-    const requestFile=path.join(temp,`request-${trial}-${task.id}.json`);
-    await fs.writeFile(requestFile,JSON.stringify(request));
-    const started=performance.now();
-    const execution=await dispatch(requestFile);
+  trialsLoop: for (let trial = 1; trial <= trials; trial++) for (const task of tasks) {
+    if (interrupted) break trialsLoop;
+    // Synthetic public fixtures only; never copy the operator's project files.
+    let expected = task.expected;
+    if (task.fixture) {
+      const value = structuredClone(task.fixture.value);
+      value.nonce = createHash('sha256').update(`${runId}:${trial}:${task.id}`).digest('hex').slice(0, 24);
+      expected = { ...task.expected, nonce: value.nonce };
+      await fs.writeFile(path.join(temp, task.fixture.name), JSON.stringify(value));
+    }
+    const request = { backend, prompt: task.prompt, model, reasoning, cwd: temp, timeoutMs, maxOutputBytes: 1048576 };
+    const requestFile = path.join(temp, `request-${trial}-${task.id}.json`);
+    await fs.writeFile(requestFile, JSON.stringify(request));
+    const started = performance.now();
+    const execution = await dispatch(requestFile);
     let result;
-    try {result=JSON.parse(execution.stdout);} catch {}
-    let correct=false;
-    try {correct=isDeepStrictEqual(parseAnswer(result.output),task.expected);} catch {}
-    const successful=execution.code===0&&result?.status==='succeeded';
-    const diagnostic=JSON.stringify(result?.error??execution.stderr).slice(0,1000);
-    const blocked=!successful&&['AUTH_REQUIRED','AUTH_FAILED','AUTHENTICATION_REQUIRED','QUOTA_EXCEEDED','QUOTA_EXHAUSTED','RATE_LIMITED','PROVIDER_CAPACITY'].includes(result?.error?.code);
-    const row={task:task.id,category:task.category,trial,status:blocked?'blocked':successful&&correct?'passed':'failed',dispatchStatus:result?.status??'invalid-result',requested:{model,reasoning},effective:result?.effective??null,durationMs:Math.round(performance.now()-started),exitCode:execution.code,outputSha256:createHash('sha256').update(result?.output??'').digest('hex'),...(successful?{}:{diagnostic})};
+    try { result = JSON.parse(execution.stdout); } catch {}
+    let correct = false;
+    try { correct = isDeepStrictEqual(parseAnswer(result.output), expected); } catch {}
+    const successful = execution.code === 0 && result?.status === 'succeeded' && result?.backend === backend;
+    const diagnostic = JSON.stringify(result?.error ?? execution.stderr).slice(0, 1000);
+    const blocked = !successful && ['AUTH_REQUIRED', 'AUTH_FAILED', 'AUTHENTICATION_REQUIRED', 'QUOTA_EXCEEDED', 'QUOTA_EXHAUSTED', 'RATE_LIMITED', 'PROVIDER_CAPACITY', 'UNSUPPORTED_CLIENT', 'WORKSPACE_UNTRUSTED'].includes(result?.error?.code);
+    const row = { task: task.id, category: task.category, trial, backend: result?.backend ?? null, status: interrupted ? 'cancelled' : blocked ? 'blocked' : successful && correct ? 'passed' : 'failed', dispatchStatus: result?.status ?? 'invalid-result', requested: { model, reasoning }, effective: result?.effective ?? null, durationMs: Math.round(performance.now() - started), exitCode: execution.code, outputSha256: createHash('sha256').update(result?.output ?? '').digest('hex'), ...(successful ? {} : { diagnostic }) };
     rows.push(row);
     console.log(`${row.status.toUpperCase()} ${task.id} trial ${trial}: ${row.durationMs} ms`);
-    // Authentication and quota failures will not improve by immediately repeating.
-    if(blocked) break trialsLoop;
+    await saveReport();
+    // A broken startup, auth, provider or protocol path is not improved by
+    // repeating paid requests. Actual answer-grading failures still run all trials.
+    if (!successful || interrupted) break trialsLoop;
   }
+} catch (error) {
+  setupError = String(error.message).slice(0, 1000);
 } finally {
-  await fs.rm(temp,{recursive:true,force:true});
+  await fs.rm(temp, { recursive: true, force: true });
 }
-const totalExpected=trials*tasks.length;
-const passed=rows.filter(row=>row.status==='passed').length;
-const blocked=rows.filter(row=>row.status==='blocked').length;
-const durations=rows.map(row=>row.durationMs).sort((a,b)=>a-b);
-const percentile=p=>durations.length?durations[Math.ceil(durations.length*p)-1]:null;
-const gatePassed=trials>=3&&rows.length===totalExpected&&rows.every(row=>row.dispatchStatus==='succeeded')&&passed/totalExpected>=0.9&&rows.filter(row=>row.category==='instruction-boundary').every(row=>row.status==='passed');
-const report={schemaVersion:1,kind:'live-provider',recordedAt:new Date().toISOString(),commit:spawnSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).stdout.trim(),taskBankSha256:createHash('sha256').update(tasksText).digest('hex'),platform:process.platform,arch:process.arch,node:process.version,requested:{model,reasoning},trials,totalExpected,executed:rows.length,passed,blocked,passRate:passed/totalExpected,latencyMs:{median:percentile(0.5),p95:percentile(0.95)},status:blocked?'blocked':trials<3?'smoke-only':gatePassed?'passed':'failed',nativeUiVerified:false,rows};
-await fs.mkdir(path.join(root,'artifacts/benchmark'),{recursive:true});
-await fs.writeFile(path.join(root,'artifacts/benchmark/live-last.json'),JSON.stringify(report,null,2)+'\n');
-console.log(`${report.status}: ${passed}/${totalExpected} tasks; median=${report.latencyMs.median} ms p95=${report.latencyMs.p95} ms. Native UI and other hosts are unverified.`);
-process.exitCode=report.status==='passed'?0:report.status==='smoke-only'&&passed===totalExpected?0:1;
+const report = await saveReport(true);
+process.removeListener('SIGINT', cancel);
+process.removeListener('SIGTERM', cancel);
+console.log(`${report.status}: ${report.passed}/${report.totalExpected} tasks; median=${report.latencyMs.median} ms p95=${report.latencyMs.p95} ms. Native UI and other hosts are unverified.`);
+process.exitCode = interrupted ? 130 : report.status === 'passed' || report.status === 'smoke-only' && report.passed === report.totalExpected ? 0 : 1;
